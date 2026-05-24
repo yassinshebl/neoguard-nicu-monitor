@@ -1,0 +1,6 @@
+influxdb-client>=1.30.0
+python-dotenv>=1.0.0
+adafruit-blinka
+adafruit-circuitpython-sht31d
+smbus2
+numpy

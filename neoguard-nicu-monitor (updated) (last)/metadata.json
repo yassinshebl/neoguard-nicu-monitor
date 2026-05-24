@@ -1,0 +1,7 @@
+{
+  "name": "NeoGuard NICU Monitor",
+  "description": "A high-performance neonatal monitoring dashboard for NICU staff to track apnea and sepsis risks in real-time, featuring role-based controls for doctors and nurses.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}

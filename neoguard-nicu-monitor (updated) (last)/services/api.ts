@@ -1,0 +1,76 @@
+/**
+ * API Service for NeoGuard NICU Monitor (Updated Version)
+ * Handles communication with the Flask backend and InfluxDB
+ */
+
+import { Baby, AlertEvent } from '../types';
+
+const API_BASE_URL = 'http://localhost:5000/api';
+
+/**
+ * Fetch all patients from the database
+ * @returns Promise<Baby[]> Array of patients
+ */
+export async function fetchPatients(): Promise<Baby[]> {
+    const response = await fetch(`${API_BASE_URL}/patients`);
+    if (!response.ok) {
+        throw new Error(`Failed to fetch patients: ${response.statusText}`);
+    }
+    return response.json();
+}
+
+/**
+ * Fetch alert history from the database
+ * @returns Promise<AlertEvent[]> Array of alerts
+ */
+export async function fetchAlerts(): Promise<AlertEvent[]> {
+    const response = await fetch(`${API_BASE_URL}/alerts`);
+    if (!response.ok) {
+        throw new Error(`Failed to fetch alerts: ${response.statusText}`);
+    }
+    return response.json();
+}
+
+/**
+ * Check if the API server and database are healthy
+ * @returns Promise<boolean> True if healthy
+ */
+export async function checkApiHealth(): Promise<boolean> {
+    try {
+        const response = await fetch(`${API_BASE_URL}/health`);
+        if (!response.ok) return false;
+        const data = await response.json();
+        return data.status === 'healthy';
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Fetch all data from the database with fallback support
+ * @param fallbackBabies Fallback data if API fails
+ * @param fallbackAlerts Fallback alerts if API fails
+ * @returns Promise with patients and alerts, using fallback on error
+ */
+export async function fetchAllData(
+    fallbackBabies: Baby[],
+    fallbackAlerts: AlertEvent[]
+): Promise<{ babies: Baby[]; alerts: AlertEvent[]; isFromDatabase: boolean }> {
+    try {
+        const [babies, alerts] = await Promise.all([
+            fetchPatients(),
+            fetchAlerts()
+        ]);
+
+        // If we got data from the database, use it
+        if (babies.length > 0) {
+            return { babies, alerts, isFromDatabase: true };
+        }
+
+        // If database is empty, use fallback
+        return { babies: fallbackBabies, alerts: fallbackAlerts, isFromDatabase: false };
+    } catch (error) {
+        console.warn('Failed to fetch from database, using simulated data:', error);
+        return { babies: fallbackBabies, alerts: fallbackAlerts, isFromDatabase: false };
+    }
+}
