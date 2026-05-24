@@ -42,6 +42,20 @@ export interface Baby {
     temperature: boolean;
   };
   history: VitalHistory[];
+  ml?: {
+    apnea?: {
+      prediction: string;
+      probability: number;
+      status: string;
+    } | null;
+    sepsis?: {
+      score: number;
+      percentage: number;
+      risk_level: string;
+      recommendation?: string;
+      contributors?: string[];
+    } | null;
+  } | null;
 }
 
 export interface AlertEvent {

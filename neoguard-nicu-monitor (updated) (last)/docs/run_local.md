@@ -1,0 +1,113 @@
+# NeoGuard Integration - Local PC Deployment Guide
+
+This guide walks you through setting up and running the NeoGuard neonatal ICU monitoring dashboard, FastAPI ML prediction service, and InfluxDB database locally on your development machine.
+
+---
+
+## Architecture Diagram
+
+```mermaid
+graph TD
+    React[React Web Dashboard] <--> |API HTTP / GET & POST| FastAPI[FastAPI ML Service]
+    FastAPI <--> |Query physiological_vitals / Write predictions| InfluxDB[(InfluxDB v2)]
+    DataWriter[data_writer.py / Simulator] --> |Write physiological_vitals| InfluxDB
+    Seeder[seed_influx_demo_data.py] -.-> |Seed historical trend data| InfluxDB
+```
+
+---
+
+## 1. Prerequisites
+
+Before starting, ensure your machine has the following tools installed:
+- **Python**: Version `3.10` to `3.12` recommended.
+- **Node.js**: Version `18` or newer (for the React Vite dashboard).
+- **InfluxDB v2**: Local running instance (or cloud instance) listening on port `8086`.
+
+---
+
+## 2. Setting Up InfluxDB
+
+1. Download and run InfluxDB v2 on your system:
+   - On Windows, you can start it via `influxd.exe`.
+2. Open the InfluxDB UI in your browser at `http://localhost:8086`.
+3. Complete the initial setup:
+   - **Organization**: `NeoGuard`
+   - **Bucket**: `sensor_data`
+   - **Username / Password**: Your preferred admin credentials.
+4. Go to **Settings > API Tokens**, generate a new token with read/write access to the `sensor_data` bucket, and copy it.
+
+---
+
+## 3. Configuring the Backend
+
+1. Navigate to the project directory:
+   ```bash
+   cd "neoguard-nicu-monitor (updated) (last)"
+   ```
+2. Create your local environmental file `.env` by copying our template:
+   ```bash
+   cp .env.example.local .env
+   ```
+3. Open `.env` and fill in the fields, paste your copied InfluxDB token into the `INFLUXDB_TOKEN` line:
+   ```ini
+   INFLUXDB_URL=http://localhost:8086
+   INFLUXDB_TOKEN=PASTE_YOUR_COPIED_TOKEN_HERE
+   INFLUXDB_ORG=NeoGuard
+   INFLUXDB_BUCKET=sensor_data
+   PATIENT_ID=baby_01
+   ```
+4. Install all backend python packages:
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+---
+
+## 4. Seeding Historical Data
+
+To allow the Machine Learning models (especially the 6-hour sepsis model) to immediately output high-fidelity predictions, use our dev-tool seeder:
+```bash
+python backend/dev_tools/seed_influx_demo_data.py --scenario sepsis
+```
+This generates and writes 6 hours of realistic clinical trending data for patient `baby_01` straight to InfluxDB in under 30 seconds.
+
+---
+
+## 5. Running the Backend Server
+
+Start the FastAPI backend application on port `8000`:
+```bash
+python -m uvicorn backend.main:app --port 8000 --host 127.0.0.1
+```
+You can verify the backend is listening and healthy by checking the docs at `http://127.0.0.1:8000/docs` or checking the health check API:
+```bash
+curl http://127.0.0.1:8000/api/health
+```
+
+---
+
+## 6. Running Live Stream Simulation
+
+If you want to simulate a real-time hardware telemetry stream writing new data points every 5 seconds, run the background writer script:
+```bash
+python data_writer.py
+```
+
+---
+
+## 7. Starting the React Web Frontend
+
+1. Ensure the backend is running. In a new terminal window, navigate to the `frontend` subdirectory:
+   ```bash
+   cd frontend
+   ```
+2. Install all frontend dependencies inside the `frontend` folder:
+   ```bash
+   npm install
+   ```
+3. Run the Vite development web server:
+   ```bash
+   npm run dev
+   ```
+4. Open the displayed local link in your browser (usually `http://localhost:5173`).
+5. click on **baby_01** to inspect live telemetry cards, run machine learning predictions, and view the AI clinical insights dashboard!

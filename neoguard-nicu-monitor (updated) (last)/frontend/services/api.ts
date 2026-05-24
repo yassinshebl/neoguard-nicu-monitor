@@ -5,7 +5,7 @@
 
 import { Baby, AlertEvent } from '../types';
 
-const API_BASE_URL = 'http://localhost:5000/api';
+const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE_URL || 'http://localhost:5000/api';
 
 /**
  * Fetch all patients from the database
@@ -73,4 +73,37 @@ export async function fetchAllData(
         console.warn('Failed to fetch from database, using simulated data:', error);
         return { babies: fallbackBabies, alerts: fallbackAlerts, isFromDatabase: false };
     }
+}
+
+/**
+ * Execute machine learning model scoring run for a patient.
+ * @param patientId The patient ID (e.g. baby_01)
+ */
+export async function runPredictions(patientId: string): Promise<any> {
+    const response = await fetch(`${API_BASE_URL}/patients/${patientId}/predictions/run`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+            models: ["apnea", "sepsis"],
+            store_result: true
+        })
+    });
+    if (!response.ok) {
+        throw new Error(`Failed to run ML predictions: ${response.statusText}`);
+    }
+    return response.json();
+}
+
+/**
+ * Fetch the latest scored ML predictions for a patient from InfluxDB database.
+ * @param patientId The patient ID
+ */
+export async function fetchLatestPredictions(patientId: string): Promise<any> {
+    const response = await fetch(`${API_BASE_URL}/patients/${patientId}/predictions/latest`);
+    if (!response.ok) {
+        throw new Error(`Failed to fetch latest ML predictions: ${response.statusText}`);
+    }
+    return response.json();
 }

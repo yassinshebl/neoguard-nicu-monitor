@@ -1,0 +1,139 @@
+import sys
+from pathlib import Path
+
+# Auto-inject parent directory to PYTHONPATH to prevent package resolution errors
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+
+from fastapi import APIRouter, HTTPException
+from backend.db import influx_client
+from backend.routes import predictions
+from backend import config
+
+router = APIRouter()
+
+def build_status(heart_rate: float, spo2: float, skin_temp: float, resp_rate: float) -> str:
+    """Build patient alarm status based on clinical threshold rules."""
+    if (spo2 is not None and spo2 < 90) or \
+       (heart_rate is not None and (heart_rate < 100 or heart_rate > 180)) or \
+       (skin_temp is not None and (skin_temp < 35.5 or skin_temp > 38.5)) or \
+       (resp_rate is not None and resp_rate < 20):
+        return "EMERGENCY"
+        
+    if (spo2 is not None and spo2 < 94) or \
+       (skin_temp is not None and (skin_temp < 36.0 or skin_temp > 38.0)) or \
+       (resp_rate is not None and resp_rate < 30):
+        return "WARNING"
+        
+    return "STABLE"
+
+
+@router.get("/api/patients")
+def get_patients():
+    """
+    Exposes a list of patients with their latest vitals, real-time time-series history
+    from InfluxDB, and ML model predictions.
+    Matches the exact layout of the legacy Flask backend to ensure frontend backward-compatibility.
+    """
+    patient_id = config.PATIENT_ID
+    
+    try:
+        # 1. Fetch latest vitals
+        vitals = influx_client.query_latest_sensor_values(patient_id)
+        heart_rate = int(vitals.get("heart_rate", 140)) if vitals.get("heart_rate") is not None else 140
+        spo2 = int(vitals.get("spo2", 97)) if vitals.get("spo2") is not None else 97
+        resp_rate = int(vitals.get("respiration_rate", 45)) if vitals.get("respiration_rate") is not None else 45
+        skin_temp = float(vitals.get("skin_temp", 36.8)) if vitals.get("skin_temp") is not None else 36.8
+        
+        # 2. Fetch latest incubator environment readings
+        incubator = influx_client.query_latest_incubator_values(patient_id)
+        air_temp = float(incubator.get("air_temp", 34.0))
+        humidity = int(incubator.get("humidity", 60))
+        oxygen_level = float(incubator.get("oxygen_level", 21.0))
+        
+        # 3. Compile real time-series history from the last 10 minutes
+        history = []
+        window_points = influx_client.query_sensor_window(patient_id, minutes=10)
+        for pt in window_points:
+            t_str = "Now"
+            if pt.get("timestamp"):
+                try:
+                    # e.g., '2026-05-24T05:24:12.986636+00:00' -> '05:24'
+                    t_parts = pt["timestamp"].split("T")[1].split(":")
+                    t_str = f"{t_parts[0]}:{t_parts[1]}"
+                except Exception:
+                    t_str = "Now"
+                    
+            history.append({
+                "time": t_str,
+                "heartRate": int(pt["heart_rate"]) if pt.get("heart_rate") is not None else 140,
+                "spO2": int(pt["spo2"]) if pt.get("spo2") is not None else 97,
+                "temp": float(pt["skin_temp"]) if pt.get("skin_temp") is not None else 36.8
+            })
+            
+        if not history:
+            history = [{
+                "time": "Now",
+                "heartRate": heart_rate,
+                "spO2": spo2,
+                "temp": skin_temp
+            }]
+            
+        # 4. Fetch latest ML predictions (if available)
+        ml_data = {
+            "apnea": None,
+            "sepsis": None
+        }
+        
+        preds = predictions.get_latest_predictions(patient_id)
+        if preds:
+            if preds.get("apnea") and preds["apnea"].get("success"):
+                ml_data["apnea"] = {
+                    "prediction": preds["apnea"]["prediction"],
+                    "probability": preds["apnea"]["probability"],
+                    "status": preds["apnea"]["status"]
+                }
+            if preds.get("sepsis") and preds["sepsis"].get("success"):
+                ml_data["sepsis"] = {
+                    "score": preds["sepsis"]["physiological_deterioration_score"],
+                    "percentage": preds["sepsis"]["physiological_deterioration_percentage"],
+                    "risk_level": preds["sepsis"]["risk_level"]
+                }
+                
+        status = build_status(heart_rate, spo2, skin_temp, resp_rate)
+        
+        # 5. Build final patient object structure
+        baby = {
+            "id": patient_id,
+            "name": "Baby 01",
+            "vibrationActivity": 5, # Actuator metrics left out of scope
+            "heartRate": heart_rate,
+            "spO2": spo2,
+            "temperature": skin_temp,
+            "respRate": resp_rate,
+            "status": status,
+            "thresholds": {
+                "vibrationLimit": 20
+            },
+            "incubatorReadings": {
+                "temp": air_temp,
+                "humidity": humidity,
+                "oxygen": oxygen_level
+            },
+            "sensors": {
+                "respiratory": True,
+                "heartRate": True,
+                "temperature": True
+            },
+            "ml": ml_data,
+            "history": history
+        }
+        
+        return [baby]
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Database aggregation error: {str(e)}")
+
+
+@router.get("/api/alerts")
+def get_alerts():
+    """Stub alerts endpoint to satisfy compatibility and prevent frontend fallback mode."""
+    return []

@@ -1,9 +1,10 @@
 
-import React from 'react';
+import React, { useState } from 'react';
 import { Baby, UserRole, AlertStatus } from '../types';
 import { ArrowLeft, Wind, Activity, Zap, Save, ShieldAlert, Thermometer, Droplets } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import VitalCard from './VitalCard';
+import { runPredictions } from '../services/api';
 
 interface PatientDetailProps {
   baby: Baby;
@@ -14,6 +15,40 @@ interface PatientDetailProps {
 
 const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpdateBaby }) => {
   const isDoctor = role === UserRole.DOCTOR;
+
+  const [isPredicting, setIsPredicting] = useState(false);
+  const [predictionsError, setPredictionsError] = useState<string | null>(null);
+
+  const handleRunPredictions = async () => {
+    setIsPredicting(true);
+    setPredictionsError(null);
+    try {
+      const res = await runPredictions(baby.id);
+      if (res && res.apnea && res.sepsis) {
+        onUpdateBaby({
+          ...baby,
+          ml: {
+            apnea: res.apnea.success ? {
+              prediction: res.apnea.prediction,
+              probability: res.apnea.probability,
+              status: res.apnea.status
+            } : null,
+            sepsis: res.sepsis.success ? {
+              score: res.sepsis.physiological_deterioration_score,
+              percentage: res.sepsis.physiological_deterioration_percentage,
+              risk_level: res.sepsis.risk_level,
+              recommendation: res.sepsis.clinical_recommendation,
+              contributors: res.sepsis.main_contributors
+            } : null
+          }
+        });
+      }
+    } catch (err: any) {
+      setPredictionsError(err.message || 'Failed to execute prediction models.');
+    } finally {
+      setIsPredicting(false);
+    }
+  };
 
   const handleThresholdChange = (key: 'vibrationLimit', val: number) => {
     if (!isDoctor) return;
@@ -98,6 +133,102 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
 
         {/* Right Column: Incubator Environment & Thresholds */}
         <div className="space-y-6">
+          {/* Predictive AI Diagnostics Panel */}
+          <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-6">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-slate-800 flex items-center gap-2">
+                <ShieldAlert className="text-blue-600" size={18} /> Predictive AI
+              </h3>
+              <button
+                onClick={handleRunPredictions}
+                disabled={isPredicting}
+                className="px-3 py-1.5 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 active:scale-95 transition-all flex items-center gap-1.5 shadow disabled:opacity-50"
+              >
+                <Activity size={12} className={isPredicting ? "animate-pulse" : ""} />
+                {isPredicting ? "Analyzing..." : "Run ML"}
+              </button>
+            </div>
+
+            {predictionsError && (
+              <div className="bg-rose-50 text-rose-600 p-3 rounded-xl text-xs font-medium border border-rose-100">
+                {predictionsError}
+              </div>
+            )}
+
+            {/* Apnea Card */}
+            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Apnea Risk</span>
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                  baby.ml?.apnea?.status === 'High Risk' ? 'bg-rose-100 text-rose-700' :
+                  baby.ml?.apnea?.status === 'Medium Risk' ? 'bg-amber-100 text-amber-700' :
+                  'bg-emerald-100 text-emerald-700'
+                }`}>
+                  {baby.ml?.apnea?.status || 'No Data'}
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between">
+                <span className="text-sm font-bold text-slate-700 capitalize">
+                  {baby.ml?.apnea ? (baby.ml.apnea.prediction === 'pre_apnea' ? 'Pre-Apnea' : 'Inter-Apnea Stable') : 'Not Scored'}
+                </span>
+                <span className="text-xs font-mono font-bold text-slate-500">
+                  {baby.ml?.apnea ? `${(baby.ml.apnea.probability * 100).toFixed(0)}%` : '--'}
+                </span>
+              </div>
+            </div>
+
+            {/* Sepsis Deterioration Score Card */}
+            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Sepsis Deterioration</span>
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                  baby.ml?.sepsis?.risk_level === 'Critical' || baby.ml?.sepsis?.risk_level === 'High' ? 'bg-rose-100 text-rose-700' :
+                  baby.ml?.sepsis?.risk_level === 'Moderate' ? 'bg-amber-100 text-amber-700' :
+                  'bg-emerald-100 text-emerald-700'
+                }`}>
+                  {baby.ml?.sepsis?.risk_level ? `${baby.ml.sepsis.risk_level} Risk` : 'No Data'}
+                </span>
+              </div>
+              
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs font-bold text-slate-600">
+                  <span>Deterioration Score</span>
+                  <span>{baby.ml?.sepsis ? `${baby.ml.sepsis.percentage.toFixed(0)}%` : '--'}</span>
+                </div>
+                {/* Visual Progress Bar */}
+                <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-500 ${
+                      (baby.ml?.sepsis?.percentage || 0) > 75 ? 'bg-rose-500' :
+                      (baby.ml?.sepsis?.percentage || 0) > 40 ? 'bg-amber-500' :
+                      'bg-emerald-500'
+                    }`}
+                    style={{ width: `${baby.ml?.sepsis?.percentage || 0}%` }}
+                  />
+                </div>
+              </div>
+
+              {baby.ml?.sepsis?.recommendation && (
+                <p className="text-[10px] text-slate-500 bg-white p-2 rounded-xl border border-slate-100 italic leading-relaxed">
+                  {baby.ml.sepsis.recommendation}
+                </p>
+              )}
+
+              {baby.ml?.sepsis?.contributors && baby.ml.sepsis.contributors.length > 0 && baby.ml.sepsis.contributors[0] !== "No abnormal physiological thresholds violated." && (
+                <div className="space-y-1">
+                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Identified Violations</span>
+                  <div className="flex flex-col gap-1">
+                    {baby.ml.sepsis.contributors.map((c, i) => (
+                      <span key={i} className="text-[9px] font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded border border-rose-100/50 truncate">
+                        • {c}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
           {/* Incubator Environment Panel */}
           <div className="bg-slate-900 text-white p-6 rounded-3xl shadow-xl space-y-6">
             <h3 className="font-bold flex items-center gap-2 text-cyan-400">
