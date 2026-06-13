@@ -11,6 +11,5 @@ def generate_vitals():
 def generate_environment():
     return {
         "air_temp": round(random.uniform(30, 34), 1),
-        "humidity": float(random.randint(40, 70)),
-        "oxygen_level": round(random.uniform(20, 22), 1)
+        "humidity": float(random.randint(40, 70))
     }

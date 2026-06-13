@@ -48,8 +48,7 @@ def get_patients():
         incubator = influx_client.query_latest_incubator_values(patient_id)
         air_temp = float(incubator.get("air_temp", 34.0))
         humidity = int(incubator.get("humidity", 60))
-        oxygen_level = float(incubator.get("oxygen_level", 21.0))
-        
+
         # 3. Compile real time-series history from the last 10 minutes
         history = []
         window_points = influx_client.query_sensor_window(patient_id, minutes=10)
@@ -62,14 +61,14 @@ def get_patients():
                     t_str = f"{t_parts[0]}:{t_parts[1]}"
                 except Exception:
                     t_str = "Now"
-                    
+
             history.append({
                 "time": t_str,
                 "heartRate": int(pt["heart_rate"]) if pt.get("heart_rate") is not None else 140,
                 "spO2": int(pt["spo2"]) if pt.get("spo2") is not None else 97,
                 "temp": float(pt["skin_temp"]) if pt.get("skin_temp") is not None else 36.8
             })
-            
+
         if not history:
             history = [{
                 "time": "Now",
@@ -77,13 +76,13 @@ def get_patients():
                 "spO2": spo2,
                 "temp": skin_temp
             }]
-            
+
         # 4. Fetch latest ML predictions (if available)
         ml_data = {
             "apnea": None,
             "sepsis": None
         }
-        
+
         preds = predictions.get_latest_predictions(patient_id)
         if preds:
             if preds.get("apnea") and preds["apnea"].get("success"):
@@ -98,14 +97,21 @@ def get_patients():
                     "percentage": preds["sepsis"]["physiological_deterioration_percentage"],
                     "risk_level": preds["sepsis"]["risk_level"]
                 }
-                
+
         status = build_status(heart_rate, spo2, skin_temp, resp_rate)
-        
+
+        # Get central state statuses
+        from backend.control.system_state import prevention_manager, thermal_controller, humidity_monitor
+        import time as _time
+        prev_status = prevention_manager.get_status()
+        thermal_status = thermal_controller.process_temperature(_time.time(), air_temp)
+        humidity_status = humidity_monitor.process_humidity(humidity)
+
         # 5. Build final patient object structure
         baby = {
             "id": patient_id,
             "name": "Baby 01",
-            "vibrationActivity": 5, # Actuator metrics left out of scope
+            "vibrationActivity": 42 if prevention_manager.vibration_active else 0,
             "heartRate": heart_rate,
             "spO2": spo2,
             "temperature": skin_temp,
@@ -116,8 +122,8 @@ def get_patients():
             },
             "incubatorReadings": {
                 "temp": air_temp,
-                "humidity": humidity,
-                "oxygen": oxygen_level
+                "humidity": humidity
+                # oxygen removed
             },
             "sensors": {
                 "respiratory": True,
@@ -125,9 +131,14 @@ def get_patients():
                 "temperature": True
             },
             "ml": ml_data,
-            "history": history
+            "history": history,
+            "systemStatus": {
+                "prevention": prev_status,
+                "thermal": thermal_status,
+                "humidity": humidity_status
+            }
         }
-        
+
         return [baby]
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Database aggregation error: {str(e)}")

@@ -30,8 +30,7 @@ def get_latest_vitals(patient_id: str):
                 "skin_temp": None,
                 "incubatorReadings": {
                     "temp": 34.0,
-                    "humidity": 60.0,
-                    "oxygen": 21.0
+                    "humidity": 60.0
                 },
                 "data_quality": {
                     "has_heart_rate": False,
@@ -41,13 +40,13 @@ def get_latest_vitals(patient_id: str):
                     "window_points": 0
                 }
             }
-            
+
         incubator = influx_client.query_latest_incubator_values(patient_id)
-        
+
         # Get window points to evaluate data quality
         window_points = influx_client.query_sensor_window(patient_id, minutes=10)
         data_quality = influx_client.get_data_quality(vitals, window_points)
-        
+
         return {
             "patient_id": patient_id,
             "timestamp": vitals["timestamp"],
@@ -57,8 +56,7 @@ def get_latest_vitals(patient_id: str):
             "skin_temp": vitals["skin_temp"],
             "incubatorReadings": {
                 "temp": incubator["air_temp"],
-                "humidity": incubator["humidity"],
-                "oxygen": incubator["oxygen_level"]
+                "humidity": incubator["humidity"]
             },
             "data_quality": data_quality
         }

@@ -35,7 +35,6 @@ while True:
         .tag("incubator_id", "incubator_01")
         .field("air_temp", env["air_temp"])
         .field("humidity", env["humidity"])
-        .field("oxygen_level", env["oxygen_level"])
         .time(now)
     )
 

@@ -23,10 +23,20 @@ const StatusBadge: React.FC<{ status: AlertStatus }> = ({ status }) => {
 const Dashboard: React.FC<DashboardProps> = ({ babies, alerts, onSelectBaby }) => {
   const [searchTerm, setSearchTerm] = useState('');
 
+  const severityMap = {
+    [AlertStatus.EMERGENCY]: 3,
+    [AlertStatus.WARNING]: 2,
+    [AlertStatus.STABLE]: 1
+  };
+
   const filteredBabies = babies.filter(b => 
     b.id.toLowerCase().includes(searchTerm.toLowerCase()) || 
     b.name.toLowerCase().includes(searchTerm.toLowerCase())
   );
+
+  const sortedBabies = [...filteredBabies].sort((a, b) => {
+    return (severityMap[b.status] || 0) - (severityMap[a.status] || 0);
+  });
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
@@ -50,7 +60,7 @@ const Dashboard: React.FC<DashboardProps> = ({ babies, alerts, onSelectBaby }) =
 
       {/* Patient Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {filteredBabies.map(baby => (
+        {sortedBabies.map(baby => (
           <div key={baby.id} className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden hover:border-blue-400 transition-all group">
             <div className="p-5 flex items-start justify-between border-b border-slate-50">
               <div className="flex items-center gap-4">
@@ -66,7 +76,20 @@ const Dashboard: React.FC<DashboardProps> = ({ babies, alerts, onSelectBaby }) =
                   <p className="text-xs text-slate-400 font-medium tracking-wide">ID: {baby.id}</p>
                 </div>
               </div>
-              <StatusBadge status={baby.status} />
+              <div className="flex flex-col items-end gap-1.5">
+                <StatusBadge status={baby.status} />
+                {baby.systemStatus?.prevention && (
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                    baby.systemStatus.prevention.prevention_state === 'PREVENTION_ACTIVE' ? 'bg-amber-100 text-amber-800 ring-1 ring-amber-200 animate-pulse' :
+                    baby.systemStatus.prevention.prevention_state === 'EMERGENCY_STOPPED' ? 'bg-rose-100 text-rose-800 ring-1 ring-rose-200 font-black' :
+                    baby.systemStatus.prevention.prevention_state === 'DISABLED' ? 'bg-slate-100 text-slate-500' :
+                    baby.systemStatus.prevention.prevention_state === 'COOLDOWN' ? 'bg-blue-100 text-blue-800' :
+                    'bg-slate-100 text-slate-700'
+                  }`}>
+                    Prev: {baby.systemStatus.prevention.prevention_state.replace('_', ' ')}
+                  </span>
+                )}
+              </div>
             </div>
             
             {/* Primary Vitals Row */}
@@ -101,10 +124,6 @@ const Dashboard: React.FC<DashboardProps> = ({ babies, alerts, onSelectBaby }) =
                 <div className="flex items-center gap-1.5 text-slate-500">
                   <Droplets size={14} className="text-cyan-500" />
                   <span className="text-[11px] font-bold">{baby.incubatorReadings.humidity}% RH</span>
-                </div>
-                <div className="flex items-center gap-1.5 text-slate-500">
-                  <Wind size={14} className="text-blue-500" />
-                  <span className="text-[11px] font-bold">{baby.incubatorReadings.oxygen}% FiO2</span>
                 </div>
               </div>
               <button 

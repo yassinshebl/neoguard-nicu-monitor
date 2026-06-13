@@ -67,7 +67,6 @@ def write_incubator_data(write_api, temperature, humidity):
         .field("status", "Active")
         .field("temperature", float(temperature))
         .field("humidity", float(humidity))
-        .field("oxygen_level", 21.0)
         .field("patient_id", PATIENT_ID)
         .field("user_id", "doc_001")
         .time(datetime.now(timezone.utc))

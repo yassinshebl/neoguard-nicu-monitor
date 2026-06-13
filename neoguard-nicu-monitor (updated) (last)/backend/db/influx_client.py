@@ -225,7 +225,6 @@ def query_latest_incubator_values(patient_id: str) -> dict:
     result = {
         "air_temp": 34.0, # Default stable temperature
         "humidity": 60.0, # Default stable humidity
-        "oxygen_level": 21.0
     }
     
     try:
@@ -235,7 +234,6 @@ def query_latest_incubator_values(patient_id: str) -> dict:
                 vals = record.values
                 result["air_temp"] = float(vals.get("air_temp")) if vals.get("air_temp") is not None else result["air_temp"]
                 result["humidity"] = float(vals.get("humidity")) if vals.get("humidity") is not None else result["humidity"]
-                result["oxygen_level"] = float(vals.get("oxygen_level")) if vals.get("oxygen_level") is not None else result["oxygen_level"]
                 client.close()
                 return result
     except Exception as e:
@@ -259,8 +257,6 @@ def query_latest_incubator_values(patient_id: str) -> dict:
                     result["air_temp"] = float(vals["temperature"])
                 if "humidity" in vals:
                     result["humidity"] = float(vals["humidity"])
-                if "oxygen_level" in vals:
-                    result["oxygen_level"] = float(vals["oxygen_level"])
                 break
     except Exception as e:
         logger.error(f"Error querying incubator: {e}")
@@ -292,8 +288,7 @@ def query_incubator_window(patient_id: str, minutes: int) -> list[dict]:
                 points.append({
                     "timestamp": t_val.isoformat() if hasattr(t_val, "isoformat") else str(t_val),
                     "air_temp": float(vals.get("air_temp")) if vals.get("air_temp") is not None else None,
-                    "humidity": float(vals.get("humidity")) if vals.get("humidity") is not None else None,
-                    "oxygen_level": float(vals.get("oxygen_level")) if vals.get("oxygen_level") is not None else None
+                    "humidity": float(vals.get("humidity")) if vals.get("humidity") is not None else None
                 })
     except Exception as e:
         logger.warning(f"Error querying incubator_environment window: {e}")
@@ -316,8 +311,7 @@ def query_incubator_window(patient_id: str, minutes: int) -> list[dict]:
                     points.append({
                         "timestamp": t_val.isoformat() if hasattr(t_val, "isoformat") else str(t_val),
                         "air_temp": float(vals.get("temperature")) if vals.get("temperature") is not None else None,
-                        "humidity": float(vals.get("humidity")) if vals.get("humidity") is not None else None,
-                        "oxygen_level": float(vals.get("oxygen_level")) if vals.get("oxygen_level") is not None else None
+                        "humidity": float(vals.get("humidity")) if vals.get("humidity") is not None else None
                     })
         except Exception as e:
             logger.error(f"Error querying incubator window: {e}")

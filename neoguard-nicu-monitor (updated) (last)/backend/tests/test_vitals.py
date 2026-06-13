@@ -25,8 +25,7 @@ def test_get_latest_vitals_mocked(monkeypatch):
     def mock_latest_incubator_values(patient_id):
         return {
             "air_temp": 34.0,
-            "humidity": 60.0,
-            "oxygen_level": 21.0
+            "humidity": 60.0
         }
         
     def mock_sensor_window(patient_id, minutes):

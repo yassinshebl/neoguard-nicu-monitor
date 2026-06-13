@@ -20,7 +20,40 @@ export interface VitalHistory {
 export interface IncubatorEnvironment {
   temp: number;
   humidity: number;
-  oxygen: number;
+}
+
+export interface PreventionStatus {
+  prevention_state: string;
+  vibration_active: boolean;
+  session_remaining_sec: number;
+  cooldown_remaining_sec: number;
+  trigger_risk_level: string | null;
+  trigger_probability: number | null;
+}
+
+export interface ThermalStatus {
+  temperature_c: number | null;
+  temperature_status: string;
+  heater_active: boolean;
+  fan_active: boolean;
+  post_run_active: boolean;
+  post_run_remaining_sec: number;
+  alarm_active: boolean;
+  buzzer_active: boolean;
+  recommended_action: string;
+}
+
+export interface HumidityStatus {
+  humidity_pct: number | null;
+  humidity_status: string;
+  alarm_active: boolean;
+  recommended_action: string;
+}
+
+export interface SystemStatus {
+  prevention: PreventionStatus;
+  thermal: ThermalStatus;
+  humidity: HumidityStatus;
 }
 
 export interface Baby {
@@ -56,6 +89,7 @@ export interface Baby {
       contributors?: string[];
     } | null;
   } | null;
+  systemStatus?: SystemStatus;
 }
 
 export interface AlertEvent {

@@ -15,9 +15,9 @@ graph TD
 
 ---
 
-## 1. Physical GPIO Pin Out & Sensor Wiring
-
 Both sensors communicate over the standard **I2C Bus** on the Raspberry Pi's GPIO header. Connect both SHT31 and MAX30102 in parallel to the same physical pins:
+
+### Sensor Bus Connections:
 
 | Sensor Pin | Pi Header Pin Name | Physical Pin Number |
 | :--- | :--- | :--- |
@@ -25,6 +25,19 @@ Both sensors communicate over the standard **I2C Bus** on the Raspberry Pi's GPI
 | **GND** | Ground | Pin 9 |
 | **SDA** | I2C SDA (Data) | Pin 3 |
 | **SCL** | I2C SCL (Clock) | Pin 5 |
+
+### Physical Actuator Control Connections:
+
+Actuators are connected to standard digital output pins on the Pi (using **BCM numbering**):
+
+| Actuator Device | Pi Pin Name (BCM) | Physical Pin Number |
+| :--- | :--- | :--- |
+| **Mattress Vibrator** | GPIO 17 | Pin 11 |
+| **Heater Element** | GPIO 27 | Pin 13 |
+| **Extraction Fan** | GPIO 22 | Pin 15 |
+| **Safety Buzzer Alarm** | GPIO 23 | Pin 16 |
+
+*Note: Ensure all actuators are wired using appropriate level shifters, transistors, or relay driver circuits (e.g. ULN2003 or MOSFETs) since the Pi's internal GPIO logic pins cannot drive inductive high-current loads directly.*
 
 ---
 
@@ -86,6 +99,10 @@ pip install -r requirements_pi.txt
    INFLUX_ORG=NeoGuard
    INFLUX_BUCKET=sensor_data
    PATIENT_ID=baby_01
+
+   # To activate physical GPIO actuator feedback controls:
+   SIMULATION_MODE=False
+   GPIO_ENABLED=True
    ```
 
 ---

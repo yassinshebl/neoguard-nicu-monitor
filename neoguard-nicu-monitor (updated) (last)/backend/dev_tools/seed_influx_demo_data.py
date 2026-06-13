@@ -41,7 +41,6 @@ def seed_scenario(scenario: str, minutes: int):
         
         air_temp = 32.5 + random.uniform(-0.1, 0.1)
         humidity = 55.0 + random.uniform(-0.5, 0.5)
-        oxygen_level = 21.0
         
         # Scenario manipulations
         if scenario == "apnea":
@@ -93,7 +92,6 @@ def seed_scenario(scenario: str, minutes: int):
         env_point = Point("incubator_environment").tag("incubator_id", "incubator_01").time(pt_time)
         env_point = env_point.field("air_temp", float(air_temp))
         env_point = env_point.field("humidity", float(humidity))
-        env_point = env_point.field("oxygen_level", float(oxygen_level))
         
         points.extend([vitals_point, env_point])
         

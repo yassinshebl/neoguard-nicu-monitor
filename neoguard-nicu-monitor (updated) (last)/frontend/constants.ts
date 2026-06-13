@@ -12,7 +12,7 @@ export const INITIAL_BABIES: Baby[] = [
     respRate: 45,
     status: AlertStatus.STABLE,
     thresholds: { vibrationLimit: 20 },
-    incubatorReadings: { temp: 34.2, humidity: 65, oxygen: 21.2 },
+    incubatorReadings: { temp: 34.2, humidity: 65 },
     sensors: { respiratory: true, heartRate: true, temperature: true },
     history: Array.from({ length: 20 }).map((_, i) => ({
       time: `${10 + i}:00`,
@@ -31,7 +31,7 @@ export const INITIAL_BABIES: Baby[] = [
     respRate: 62,
     status: AlertStatus.WARNING,
     thresholds: { vibrationLimit: 20 },
-    incubatorReadings: { temp: 35.5, humidity: 72, oxygen: 35.4 },
+    incubatorReadings: { temp: 35.5, humidity: 72 },
     sensors: { respiratory: true, heartRate: true, temperature: true },
     history: Array.from({ length: 20 }).map((_, i) => ({
       time: `${10 + i}:00`,
@@ -50,7 +50,7 @@ export const INITIAL_BABIES: Baby[] = [
     respRate: 18,
     status: AlertStatus.EMERGENCY,
     thresholds: { vibrationLimit: 30 },
-    incubatorReadings: { temp: 33.8, humidity: 58, oxygen: 40.0 },
+    incubatorReadings: { temp: 33.8, humidity: 58 },
     sensors: { respiratory: true, heartRate: true, temperature: false },
     history: Array.from({ length: 20 }).map((_, i) => ({
       time: `${10 + i}:00`,
@@ -69,7 +69,7 @@ export const INITIAL_BABIES: Baby[] = [
     respRate: 42,
     status: AlertStatus.STABLE,
     thresholds: { vibrationLimit: 20 },
-    incubatorReadings: { temp: 34.0, humidity: 62, oxygen: 21.0 },
+    incubatorReadings: { temp: 34.0, humidity: 62 },
     sensors: { respiratory: true, heartRate: true, temperature: true },
     history: Array.from({ length: 20 }).map((_, i) => ({
       time: `${10 + i}:00`,

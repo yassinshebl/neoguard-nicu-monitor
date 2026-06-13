@@ -4,7 +4,12 @@ import { Baby, UserRole, AlertStatus } from '../types';
 import { ArrowLeft, Wind, Activity, Zap, Save, ShieldAlert, Thermometer, Droplets } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import VitalCard from './VitalCard';
-import { runPredictions } from '../services/api';
+import { runPredictions, fetchPatients } from '../services/api';
+import ConfirmedApneaBanner from './ConfirmedApneaBanner';
+import PreventionPanel from './PreventionPanel';
+import ThermalPanel from './ThermalPanel';
+import EventLog from './EventLog';
+import SimulationPanel from './SimulationPanel';
 
 interface PatientDetailProps {
   baby: Baby;
@@ -18,6 +23,18 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
 
   const [isPredicting, setIsPredicting] = useState(false);
   const [predictionsError, setPredictionsError] = useState<string | null>(null);
+
+  const refreshPatientData = async () => {
+    try {
+      const babiesList = await fetchPatients();
+      const updatedBaby = babiesList.find(b => b.id === baby.id);
+      if (updatedBaby) {
+        onUpdateBaby(updatedBaby);
+      }
+    } catch (err) {
+      console.warn('Failed to refresh patient data:', err);
+    }
+  };
 
   const handleRunPredictions = async () => {
     setIsPredicting(true);
@@ -66,6 +83,14 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
           <ArrowLeft size={18} /> Back to Dashboard
         </button>
       </div>
+
+      {/* Confirmed Apnea Emergency Banner */}
+      {baby.systemStatus?.prevention && (
+        <ConfirmedApneaBanner
+          preventionState={baby.systemStatus.prevention.prevention_state}
+          onAcknowledged={refreshPatientData}
+        />
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column: Neonatal Vitals */}
@@ -129,6 +154,9 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
               </div>
             </div>
           </div>
+
+          {/* System Events Log */}
+          <EventLog patientId={baby.id} />
         </div>
 
         {/* Right Column: Incubator Environment & Thresholds */}
@@ -229,10 +257,16 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
             </div>
           </div>
 
+          {/* Apnea Prevention State Machine */}
+          <PreventionPanel
+            status={baby.systemStatus?.prevention}
+            onStateChanged={refreshPatientData}
+          />
+
           {/* Incubator Environment Panel */}
           <div className="bg-slate-900 text-white p-6 rounded-3xl shadow-xl space-y-6">
             <h3 className="font-bold flex items-center gap-2 text-cyan-400">
-              <Thermometer size={18} /> Incubator Environment
+              <Wind size={18} /> Incubator Environment
             </h3>
             <div className="grid grid-cols-1 gap-4">
               <div className="bg-slate-800/50 p-4 rounded-2xl border border-slate-700/50 flex items-center justify-between">
@@ -257,19 +291,11 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
                   </div>
                 </div>
               </div>
-              <div className="bg-slate-800/50 p-4 rounded-2xl border border-slate-700/50 flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-blue-500/20 text-blue-400 rounded-xl flex items-center justify-center">
-                    <Wind size={20} />
-                  </div>
-                  <div>
-                    <div className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Oxygen FiO2</div>
-                    <div className="text-lg font-bold">{baby.incubatorReadings.oxygen}%</div>
-                  </div>
-                </div>
-              </div>
             </div>
           </div>
+
+          {/* Thermal Control Panel */}
+          <ThermalPanel status={baby.systemStatus?.thermal} />
 
           <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-6">
             <h3 className="font-bold text-slate-800 flex items-center gap-2">
@@ -299,6 +325,9 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
               </button>
             )}
           </div>
+
+          {/* Simulation Controls Panel */}
+          <SimulationPanel onSimulationAction={refreshPatientData} />
         </div>
       </div>
     </div>

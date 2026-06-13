@@ -5,7 +5,7 @@
 
 import { Baby, AlertEvent } from '../types';
 
-const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE_URL || 'http://localhost:5000/api';
+const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE_URL || 'http://localhost:8000/api';
 
 /**
  * Fetch all patients from the database
@@ -104,6 +104,144 @@ export async function fetchLatestPredictions(patientId: string): Promise<any> {
     const response = await fetch(`${API_BASE_URL}/patients/${patientId}/predictions/latest`);
     if (!response.ok) {
         throw new Error(`Failed to fetch latest ML predictions: ${response.statusText}`);
+    }
+    return response.json();
+}
+
+/**
+ * Acknowledge apnea prevention emergency stopped state
+ */
+export async function acknowledgeEmergency(): Promise<any> {
+    const response = await fetch(`${API_BASE_URL}/prevention/acknowledge`, {
+        method: 'POST'
+    });
+    if (!response.ok) {
+        throw new Error(`Failed to acknowledge emergency: ${response.statusText}`);
+    }
+    return response.json();
+}
+
+/**
+ * Disable prevention system
+ */
+export async function disablePrevention(): Promise<any> {
+    const response = await fetch(`${API_BASE_URL}/prevention/disable`, {
+        method: 'POST'
+    });
+    if (!response.ok) {
+        throw new Error(`Failed to disable prevention: ${response.statusText}`);
+    }
+    return response.json();
+}
+
+/**
+ * Enable prevention system
+ */
+export async function enablePrevention(): Promise<any> {
+    const response = await fetch(`${API_BASE_URL}/prevention/enable`, {
+        method: 'POST'
+    });
+    if (!response.ok) {
+        throw new Error(`Failed to enable prevention: ${response.statusText}`);
+    }
+    return response.json();
+}
+
+/**
+ * Fetch central active control systems status snapshot
+ */
+export async function fetchSystemStatus(): Promise<any> {
+    const response = await fetch(`${API_BASE_URL}/system/status`);
+    if (!response.ok) {
+        throw new Error(`Failed to fetch system status: ${response.statusText}`);
+    }
+    return response.json();
+}
+
+/**
+ * Fetch system transition event logs from InfluxDB
+ */
+export async function fetchEvents(limit = 50, startRange = '-24h'): Promise<any[]> {
+    const response = await fetch(`${API_BASE_URL}/events?limit=${limit}&start_range=${startRange}`);
+    if (!response.ok) {
+        throw new Error(`Failed to fetch events: ${response.statusText}`);
+    }
+    return response.json();
+}
+
+/**
+ * Trigger simulated apnea override in the background control loop
+ */
+export async function triggerSimulatedApnea(): Promise<any> {
+    const response = await fetch(`${API_BASE_URL}/simulation/trigger-apnea`, {
+        method: 'POST'
+    });
+    if (!response.ok) {
+        throw new Error(`Failed to trigger simulated apnea: ${response.statusText}`);
+    }
+    return response.json();
+}
+
+/**
+ * Trigger simulated sepsis risk percentage override
+ */
+export async function triggerSimulatedSepsis(percentage: number): Promise<any> {
+    const response = await fetch(`${API_BASE_URL}/simulation/trigger-sepsis`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ percentage })
+    });
+    if (!response.ok) {
+        throw new Error(`Failed to trigger simulated sepsis: ${response.statusText}`);
+    }
+    return response.json();
+}
+
+/**
+ * Trigger simulated incubator temperature override
+ */
+export async function triggerSimulatedTemp(temp: number): Promise<any> {
+    const response = await fetch(`${API_BASE_URL}/simulation/trigger-temp`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ temp })
+    });
+    if (!response.ok) {
+        throw new Error(`Failed to trigger simulated temp: ${response.statusText}`);
+    }
+    return response.json();
+}
+
+/**
+ * Trigger simulated incubator relative humidity override
+ */
+export async function triggerSimulatedHumidity(humidity: number): Promise<any> {
+    const response = await fetch(`${API_BASE_URL}/simulation/trigger-humidity`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ humidity })
+    });
+    if (!response.ok) {
+        throw new Error(`Failed to trigger simulated humidity: ${response.statusText}`);
+    }
+    return response.json();
+}
+
+/**
+ * Reset all active simulation overrides
+ */
+export async function resetSimulation(): Promise<any> {
+    const response = await fetch(`${API_BASE_URL}/simulation/reset`, {
+        method: 'POST'
+    });
+    if (!response.ok) {
+        throw new Error(`Failed to reset simulation: ${response.statusText}`);
     }
     return response.json();
 }

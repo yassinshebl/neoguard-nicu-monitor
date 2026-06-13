@@ -8,10 +8,11 @@ This guide walks you through setting up and running the NeoGuard neonatal ICU mo
 
 ```mermaid
 graph TD
-    React[React Web Dashboard] <--> |API HTTP / GET & POST| FastAPI[FastAPI ML Service]
-    FastAPI <--> |Query physiological_vitals / Write predictions| InfluxDB[(InfluxDB v2)]
-    DataWriter[data_writer.py / Simulator] --> |Write physiological_vitals| InfluxDB
+    React[React Web Dashboard] <--> |API HTTP / GET & POST| FastAPI[FastAPI Backend & Control Loop]
+    FastAPI <--> |Query / Write system_events| InfluxDB[(InfluxDB v2)]
+    DataWriter[data_writer.py / Simulator] --> |Write physiological_vitals & environment| InfluxDB
     Seeder[seed_influx_demo_data.py] -.-> |Seed historical trend data| InfluxDB
+    FastAPI --> |GPIO / Simulation Log| Actuators[Actuators: Vibrator, Heater, Fan, Buzzer]
 ```
 
 ---
@@ -111,3 +112,23 @@ python data_writer.py
    ```
 4. Open the displayed local link in your browser (usually `http://localhost:5173`).
 5. click on **baby_01** to inspect live telemetry cards, run machine learning predictions, and view the AI clinical insights dashboard!
+
+---
+
+## 8. Running Backend Unit Tests
+
+To run the automated test suite covering all state machine transitions, hysteresis thermal controls, and endpoints:
+```bash
+python -m pytest
+```
+All 121 tests should pass successfully.
+
+---
+
+## 9. Testing Simulation Overrides
+
+Inside the **Patient Detail** page (after selecting a neonate on the dashboard), a dedicated **Developer Simulation Controls** panel is available:
+- **Simulate Apnea Pause**: Forces a respiratory flatline to trigger the mattress vibration cycles.
+- **Simulate Sepsis Score**: Adjust the slider and click "Apply" to test sepsis warnings.
+- **Incubator Temperature / Humidity**: Overrides sensor values to verify the heater/fan hysteresis states and relative humidity alarms.
+- **Reset**: Resets all active overrides, returning the system to normal telemetry mode.

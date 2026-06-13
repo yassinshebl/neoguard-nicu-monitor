@@ -41,7 +41,7 @@ Two distinct sets of measurements are currently present in the codebase:
    - Fields: `heart_rate` (int), `spo2` (int), `respiration_rate` (int), `skin_temp` (float)
 2. **`incubator_environment`**
    - Tags: `incubator_id`
-   - Fields: `air_temp` (float), `humidity` (float), `oxygen_level` (float)
+   - Fields: `air_temp` (float), `humidity` (float)
 
 ### Physical Pi Sensor Measurements (from `sensor_writer_influx.py`):
 1. **`sensor_data`**
@@ -49,7 +49,12 @@ Two distinct sets of measurements are currently present in the codebase:
    - Fields: `sensor_type` ("Heart Rate", "SpO2", "Temperature"), `reading` (float), `unit` ("bpm", "%", "°C"), `sensor_state` ("Active", "Stabilizing", "Error")
 2. **`incubator`**
    - Tags: `incubator_id` (e.g. `inc_A`)
-   - Fields: `temperature` (float), `humidity` (float), `oxygen_level` (float), `status` ("Active"), `patient_id`, `user_id`
+   - Fields: `temperature` (float), `humidity` (float), `status` ("Active"), `patient_id`, `user_id`
+
+### System Controls Event Logging:
+1. **`system_events`**
+   - Tags: `patient_id` (e.g. `baby_01`), `event_type` (e.g. `VIBRATOR_ON`, `HEATER_OFF`), `severity` (`Normal`, `Warning`, `High`, `Critical`)
+   - Fields: `message` (string), `details_json` (stringified JSON dict containing triggers/parameters)
 
 ### Integration Boundaries & Normalization Schema:
 To be robust against *both* inputs, the backend InfluxDB read layer (`backend/db/influx_client.py`) will automatically support and query **both** schemas. It will output a unified, normalized JSON dictionary for the frontend and feature engineering pipelines:
@@ -62,8 +67,7 @@ To be robust against *both* inputs, the backend InfluxDB read layer (`backend/db
   "respiration_rate": 45.0,
   "skin_temp": 36.8,
   "air_temp": 34.0,
-  "humidity": 60.0,
-  "oxygen_level": 21.0
+  "humidity": 60.0
 }
 ```
 
@@ -112,9 +116,20 @@ To be robust against *both* inputs, the backend InfluxDB read layer (`backend/db
     }
   ]
   ```
-- **New Actions Added**:
-  1. Prediction Display Cards in `PatientDetail.tsx`.
-  2. "Run ML Analysis" button communicating with `POST /api/patients/{patient_id}/predictions/run`.
+- **New Actions & Interfaces Added**:
+  1. **New API Control Endpoints**:
+     - `GET /api/system/status`: Exposes consolidated statuses of the state machine, thermal hysteresis loop, and humidity monitor.
+     - `POST /api/prevention/enable`: Enables the automated vibration prevention system.
+     - `POST /api/prevention/disable`: Manually disables/forces override of the prevention loop.
+     - `POST /api/prevention/acknowledge`: Resets the system state from `EMERGENCY_STOPPED` back to `IDLE` after caregiver review.
+     - `GET /api/events`: Retreives historical transition events from InfluxDB.
+     - `POST /api/simulation/trigger-apnea` / `trigger-sepsis` / `trigger-temp` / `trigger-humidity` / `reset`: Active simulation endpoints used to feed overrides into the running loop.
+  2. **Subcomponents in `PatientDetail.tsx`**:
+     - `ConfirmedApneaBanner`: Warning card for `EMERGENCY_STOPPED` state with acknowledgment triggers.
+     - `PreventionPanel`: Live countdown timers and manual control overrides.
+     - `ThermalPanel`: Hysteresis controller status for Heater/Fan outputs and post-run cooldown cycles.
+     - `EventLog`: Table to search/filter system state logs.
+     - `SimulationPanel`: Controls to inject test vitals/env parameters.
 
 ---
 
@@ -123,3 +138,4 @@ To be robust against *both* inputs, the backend InfluxDB read layer (`backend/db
 - **Python Environment**: Python 3.12.7 (Conda environment `jana`)
 - **Node.js Environment**: Node v24.16.0, npm v11.13.0
 - **Database Status**: Local InfluxDB instance at `http://localhost:8086/health` is fully reachable, healthy, and operational.
+- **Verification Result**: 121/121 backend unit tests passing; frontend builds successfully under Vite.

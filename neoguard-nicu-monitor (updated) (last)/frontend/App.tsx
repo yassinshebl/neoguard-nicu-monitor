@@ -21,38 +21,28 @@ const App: React.FC = () => {
   const [isFromDatabase, setIsFromDatabase] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
-  // Fetch data from database when authenticated
+  // Unified polling and simulation loop
   useEffect(() => {
     if (!isAuthenticated) return;
 
-    const loadData = async () => {
-      setIsLoading(true);
+    const pollData = async () => {
       try {
         const { babies: dbBabies, alerts: dbAlerts, isFromDatabase: fromDb } = await fetchAllData(
           INITIAL_BABIES,
           INITIAL_ALERTS
         );
-        setBabies(dbBabies);
-        setAlerts(dbAlerts);
-        setIsFromDatabase(fromDb);
-        console.log(fromDb ? 'Loaded data from InfluxDB' : 'Using simulated data (database unavailable)');
+        if (fromDb && dbBabies.length > 0) {
+          setBabies(dbBabies);
+          setAlerts(dbAlerts);
+          setIsFromDatabase(true);
+          return;
+        }
       } catch (error) {
-        console.error('Error loading data:', error);
-        // Keep using simulated data on error
-      } finally {
-        setIsLoading(false);
+        console.warn('Failed to fetch from database, using simulated data:', error);
       }
-    };
 
-    loadData();
-  }, [isAuthenticated]);
-
-
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    if (isFromDatabase) return;
-
-    const interval = setInterval(() => {
+      // If database is not available or returned empty, run simulation logic
+      setIsFromDatabase(false);
       setBabies(prevBabies => prevBabies.map(baby => {
         // Physical vitals simulation
         const hrChange = (Math.random() - 0.5) * 2;
@@ -66,7 +56,6 @@ const App: React.FC = () => {
         // Environment simulation (slow drift)
         const newEnvTemp = parseFloat((baby.incubatorReadings.temp + (Math.random() - 0.5) * 0.1).toFixed(1));
         const newEnvHum = Math.round(Math.max(30, Math.min(95, baby.incubatorReadings.humidity + (Math.random() - 0.5) * 2)));
-        const newEnvO2 = parseFloat((baby.incubatorReadings.oxygen + (Math.random() - 0.5) * 0.2).toFixed(1));
 
         const newHistory = [...baby.history.slice(1), {
           time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -89,15 +78,19 @@ const App: React.FC = () => {
           vibrationActivity: Math.round(newVib),
           incubatorReadings: {
             temp: newEnvTemp,
-            humidity: newEnvHum,
-            oxygen: Math.max(21, newEnvO2)
+            humidity: newEnvHum
           },
           status,
           history: newHistory
         };
       }));
-    }, 3000);
+    };
 
+    // Run immediately on auth
+    setIsLoading(true);
+    pollData().finally(() => setIsLoading(false));
+
+    const interval = setInterval(pollData, 3000);
     return () => clearInterval(interval);
   }, [isAuthenticated]);
 
