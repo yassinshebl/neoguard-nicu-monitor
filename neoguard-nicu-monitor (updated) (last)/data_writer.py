@@ -1,14 +1,20 @@
+import os
 from datetime import datetime, timezone
 import time
+from dotenv import load_dotenv
 from influxdb_client import InfluxDBClient, Point
 from influxdb_client.client.write_api import SYNCHRONOUS
 from sim import generate_vitals, generate_environment
 
-URL = "http://localhost:8086"
-TOKEN = "S1Pyz6S1VzvKOfaf-xDtku89NhT5L3qc6PC13xwT4K_K-vH_RJulJteT0rHWb1eJ_wIXoRq-7PL0v2Tk2DLXpw=="
-ORG = "NeoGuard"
-BUCKET = "sensor_data"
+load_dotenv()
 
+URL = os.getenv("INFLUXDB_URL") or os.getenv("INFLUX_URL") or "http://localhost:8086"
+TOKEN = os.getenv("INFLUXDB_TOKEN") or os.getenv("INFLUX_TOKEN") or ""
+ORG = os.getenv("INFLUXDB_ORG") or os.getenv("INFLUX_ORG") or "NeoGuard"
+BUCKET = os.getenv("INFLUXDB_BUCKET") or os.getenv("INFLUX_BUCKET") or "sensor_data"
+PATIENT_ID = os.getenv("PATIENT_ID", "baby_01")
+INCUBATOR_ID = os.getenv("INCUBATOR_ID", "incubator_01")
+WRITE_INTERVAL = int(os.getenv("WRITE_INTERVAL_SECONDS", "5"))
 
 client = InfluxDBClient(url=URL, token=TOKEN, org=ORG)
 write_api = client.write_api(write_options=SYNCHRONOUS)
@@ -21,8 +27,8 @@ while True:
 
     vitals_point = (
         Point("physiological_vitals")
-        .tag("patient_id", "baby_01")
-        .tag("incubator_id", "incubator_01")
+        .tag("patient_id", PATIENT_ID)
+        .tag("incubator_id", INCUBATOR_ID)
         .field("heart_rate", vitals["heart_rate"])
         .field("spo2", vitals["spo2"])
         .field("respiration_rate", vitals["respiration_rate"])
@@ -32,7 +38,7 @@ while True:
 
     env_point = (
         Point("incubator_environment")
-        .tag("incubator_id", "incubator_01")
+        .tag("incubator_id", INCUBATOR_ID)
         .field("air_temp", env["air_temp"])
         .field("humidity", env["humidity"])
         .time(now)
@@ -42,4 +48,4 @@ while True:
 
     print("Data written:", vitals)
 
-    time.sleep(5)  # every 5 seconds
+    time.sleep(WRITE_INTERVAL)
