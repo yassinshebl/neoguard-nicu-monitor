@@ -86,6 +86,7 @@ def get_system_status():
     humidity_status.update(hum_display)
 
     sepsis_status = sepsis_advisory.get_advisory(sepsis_pct, sepsis_contributors)
+    hw_status = influx_client.query_latest_system_status()
 
     return {
         "prevention": prev_status,
@@ -94,6 +95,7 @@ def get_system_status():
         "humidity": humidity_status,
         "sepsis": sepsis_status,
         "actuators": driver.get_state().to_dict(),
+        "hardware_status": hw_status,
         "simulation_overrides": {
             "simulated_apnea": sim_state.simulated_apnea,
             "simulated_sepsis_pct": sim_state.simulated_sepsis_pct,

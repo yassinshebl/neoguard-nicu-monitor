@@ -53,9 +53,9 @@ class HumidityMonitor:
         """
         # 1. Determine monitoring status
         if humidity is None:
-            status = "Normal"
-            alarm_active = False
-            rec_action = "Incubator humidity stable. Normal operation."
+            status = "Error"
+            alarm_active = True
+            rec_action = "CRITICAL: Humidity sensor data is missing/stale! Humidifier disabled."
         elif humidity < self._cfg.HUMIDITY_LOW_THRESHOLD:  # default 40.0
             status = "Warning Low"
             alarm_active = True
@@ -70,8 +70,10 @@ class HumidityMonitor:
             rec_action = "Incubator humidity stable. Normal operation."
 
         # 2. Humidifier actuator control (hysteresis)
-        if humidity is not None and self._driver is not None:
-            if humidity <= self._cfg.HUMIDIFIER_ON_BELOW_PCT:  # default 40.0
+        if self._driver is not None:
+            if humidity is None:
+                next_humidifier = False
+            elif humidity <= self._cfg.HUMIDIFIER_ON_BELOW_PCT:  # default 40.0
                 next_humidifier = True
             elif humidity >= self._cfg.HUMIDIFIER_OFF_ABOVE_PCT:  # default 60.0
                 next_humidifier = False
@@ -83,7 +85,7 @@ class HumidityMonitor:
                 self._humidifier_state = next_humidifier
                 self._driver.set_humidifier(next_humidifier)
                 action = "ON" if next_humidifier else "OFF"
-                logger.info(f"[HUMIDITY] Humidifier → {action} (humidity={humidity:.1f}%)")
+                logger.info(f"[HUMIDITY] Humidifier → {action} (humidity={humidity if humidity is not None else 'None'})")
 
         self._latest_status = {
             "humidity_pct": humidity,

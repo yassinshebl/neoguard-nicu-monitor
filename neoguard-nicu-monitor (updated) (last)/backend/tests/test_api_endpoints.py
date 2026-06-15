@@ -94,13 +94,21 @@ def test_get_events(mock_query_events):
 @patch("backend.routes.system_status.influx_client.query_latest_incubator_values")
 @patch("backend.routes.system_status.influx_client.query_sensor_window")
 @patch("backend.routes.system_status.get_latest_predictions")
+@patch("backend.routes.system_status.influx_client.query_latest_system_status")
 def test_system_status_endpoint(
-    mock_preds, mock_sensor_window, mock_inc, mock_sensor
+    mock_sys_status, mock_preds, mock_sensor_window, mock_inc, mock_sensor
 ):
     """Verify that system status maps current parameters and overrides properly."""
     # Reset sim overrides
     client.post("/api/simulation/reset")
 
+    mock_sys_status.return_value = {
+        "ppg_status": "online",
+        "temperature_sensor_status": "online",
+        "database_status": "connected",
+        "hardware_mode": "real_hardware",
+        "timestamp": "2026-05-24T07:00:00Z"
+    }
     mock_sensor.return_value = {
         "patient_id": "baby_01",
         "timestamp": "2026-05-24T07:00:00Z",

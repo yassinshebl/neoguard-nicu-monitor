@@ -200,16 +200,53 @@ You need **three processes** running simultaneously. Open three SSH terminals or
 
 ### Terminal 1 — Sensor Telemetry Stream
 
+Before running the sensor writer, configure the environment variables or pass command-line arguments:
+
 ```bash
-cd ~/neoguard-nicu-monitor
-source venv/bin/activate
-python sensor_writer_influx.py
+export INFLUX_TOKEN="your_token_here"
+export INFLUX_URL="https://influxdb.galalabot.app"
+export INFLUX_ORG="NeoGuard"
+export INFLUX_BUCKET="sensor_data"
+export PATIENT_ID="baby_001"
+export INCUBATOR_ID="incubator_01"
+export BACKEND_URL="http://localhost:8000"
 ```
 
+#### Running without live apnea forwarding:
+If using I2C bus 3 (SDA = GPIO23 / physical pin 16 and SCL = GPIO24 / physical pin 18):
+```bash
+python sensor_writer_influx.py \
+  --patient-id baby_001 \
+  --incubator-id incubator_01 \
+  --i2c-bus 3 \
+  --write-interval 1.0
+```
+
+#### Running with live apnea detection forwarding:
+```bash
+python sensor_writer_influx.py \
+  --patient-id baby_001 \
+  --incubator-id incubator_01 \
+  --i2c-bus 3 \
+  --write-interval 1.0 \
+  --backend-url http://localhost:8000 \
+  --enable-apnea-detection-call
+```
+
+#### I2C Bus Overrides:
+- **I2C Bus 3**: Physical pin 16 (GPIO23) SDA / physical pin 18 (GPIO24) SCL. Verify with:
+  ```bash
+  i2cdetect -y 3
+  ```
+- **I2C Bus 1 (Default Pi Pins)**: Physical pin 3 (GPIO2) SDA / physical pin 5 (GPIO3) SCL. To use this, run:
+  ```bash
+  python sensor_writer_influx.py --i2c-bus 1
+  ```
+
 This script:
-- Reads SHT31 (temperature/humidity) and MAX30102 (HR/SpO₂) via I2C
-- Writes sensor data to InfluxDB every 5 seconds
-- Sends live readings to the backend's apnea detection API endpoint
+- Reads SHT31 (temperature/humidity) and MAX30102 (HR/SpO₂) via I2C.
+- Writes physiological vitals, environment, and system status to InfluxDB every configurable interval.
+- Sends live readings to the backend's apnea detection API endpoint if enabled.
 
 **Verify**: You should see periodic log output like:
 ```

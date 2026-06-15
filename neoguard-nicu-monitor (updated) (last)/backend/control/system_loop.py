@@ -49,6 +49,7 @@ async def run_system_control_loop(interval_sec: float = 3.0):
     prev_temp_status = None
     prev_humidity_status = None
     prev_detection_class = None
+    prev_env_status_stale = False
 
     # Prediction scheduling counters
     last_apnea_prediction_time = 0.0
@@ -59,17 +60,46 @@ async def run_system_control_loop(interval_sec: float = 3.0):
             now = time.time()
 
             # 1. Gather Temperature and Humidity (Simulated or InfluxDB)
+            inc_vals = None
             if sim_state.simulated_temp is not None:
                 temp = sim_state.simulated_temp
             else:
                 inc_vals = influx_client.query_latest_incubator_values(patient_id)
-                temp = inc_vals.get("air_temp")
+                status = inc_vals.get("data_status", "missing")
+                if status in ("stale", "missing"):
+                    temp = None
+                else:
+                    temp = inc_vals.get("air_temp")
 
             if sim_state.simulated_humidity is not None:
                 humidity = sim_state.simulated_humidity
             else:
-                inc_vals = influx_client.query_latest_incubator_values(patient_id)
-                humidity = inc_vals.get("humidity")
+                if inc_vals is None:
+                    inc_vals = influx_client.query_latest_incubator_values(patient_id)
+                status = inc_vals.get("data_status", "missing")
+                if status in ("stale", "missing"):
+                    humidity = None
+                else:
+                    humidity = inc_vals.get("humidity")
+
+            # Check and log stale/missing environment sensors
+            if sim_state.simulated_temp is None and sim_state.simulated_humidity is None:
+                if inc_vals is None:
+                    inc_vals = influx_client.query_latest_incubator_values(patient_id)
+                status = inc_vals.get("data_status", "missing")
+                if status in ("stale", "missing"):
+                    if not prev_env_status_stale:
+                        event_type = "ENV_SENSOR_STALE" if status == "stale" else "ENV_SENSOR_FAILURE"
+                        log_system_event(
+                            patient_id=patient_id,
+                            event_type=event_type,
+                            severity="Warning",
+                            message=f"Environment sensor data is {status}. Fail-safe active (heater & humidifier OFF).",
+                            details={"status": status}
+                        )
+                        prev_env_status_stale = True
+                else:
+                    prev_env_status_stale = False
 
             # 2. Gather Vitals
             vitals = influx_client.query_latest_sensor_values(patient_id)

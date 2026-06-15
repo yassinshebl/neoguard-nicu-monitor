@@ -225,6 +225,8 @@ def query_latest_incubator_values(patient_id: str) -> dict:
     result = {
         "air_temp": None,
         "humidity": None,
+        "timestamp": None,
+        "data_status": "missing"
     }
     
     try:
@@ -232,8 +234,23 @@ def query_latest_incubator_values(patient_id: str) -> dict:
         for table in tables:
             for record in table.records:
                 vals = record.values
-                result["air_temp"] = float(vals.get("air_temp")) if vals.get("air_temp") is not None else result["air_temp"]
-                result["humidity"] = float(vals.get("humidity")) if vals.get("humidity") is not None else result["humidity"]
+                t_val = vals.get("_time")
+                
+                # Check for staleness
+                if t_val:
+                    if t_val.tzinfo is None:
+                        t_val = t_val.replace(tzinfo=timezone.utc)
+                    age = (datetime.now(timezone.utc) - t_val).total_seconds()
+                    result["timestamp"] = t_val.isoformat() if hasattr(t_val, "isoformat") else str(t_val)
+                    if age > 15.0:
+                        result["data_status"] = "stale"
+                        client.close()
+                        return result
+                    else:
+                        result["data_status"] = "present"
+                
+                result["air_temp"] = float(vals.get("air_temp")) if vals.get("air_temp") is not None else None
+                result["humidity"] = float(vals.get("humidity")) if vals.get("humidity") is not None else None
                 client.close()
                 return result
     except Exception as e:
@@ -244,22 +261,35 @@ def query_latest_incubator_values(patient_id: str) -> dict:
     from(bucket: "{config.INFLUX_BUCKET}")
       |> range(start: -24h)
       |> filter(fn: (r) => r._measurement == "incubator")
+      |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
       |> sort(columns: ["_time"], desc: true)
-      |> limit(n: 10)
+      |> limit(n: 1)
     '''
     try:
         tables = query_api.query(query_inc, org=config.INFLUX_ORG)
         for table in tables:
             for record in table.records:
                 vals = record.values
-                # It could be pivoted or not, let's extract directly
-                if "temperature" in vals:
+                t_val = vals.get("_time")
+                
+                if t_val:
+                    if t_val.tzinfo is None:
+                        t_val = t_val.replace(tzinfo=timezone.utc)
+                    age = (datetime.now(timezone.utc) - t_val).total_seconds()
+                    result["timestamp"] = t_val.isoformat() if hasattr(t_val, "isoformat") else str(t_val)
+                    if age > 15.0:
+                        result["data_status"] = "stale"
+                        break
+                    else:
+                        result["data_status"] = "present"
+
+                if "temperature" in vals and vals["temperature"] is not None:
                     result["air_temp"] = float(vals["temperature"])
-                if "humidity" in vals:
+                if "humidity" in vals and vals["humidity"] is not None:
                     result["humidity"] = float(vals["humidity"])
                 break
     except Exception as e:
-        logger.error(f"Error querying incubator: {e}")
+        logger.error(f"Error querying incubator fallback: {e}")
         
     client.close()
     return result
@@ -316,8 +346,63 @@ def query_incubator_window(patient_id: str, minutes: int) -> list[dict]:
         except Exception as e:
             logger.error(f"Error querying incubator window: {e}")
             
-    client.close()
     return points
+
+
+def query_latest_system_status() -> dict:
+    """
+    Queries the latest system status from InfluxDB.
+    """
+    client = get_influx_client()
+    query_api = client.query_api()
+    
+    query = f'''
+    from(bucket: "{config.INFLUX_BUCKET}")
+      |> range(start: -24h)
+      |> filter(fn: (r) => r._measurement == "system_status")
+      |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
+      |> sort(columns: ["_time"], desc: true)
+      |> limit(n: 1)
+    '''
+    
+    result = {
+        "ppg_status": "offline",
+        "temperature_sensor_status": "offline",
+        "database_status": "disconnected",
+        "hardware_mode": "simulation",
+        "timestamp": None
+    }
+    
+    try:
+        tables = query_api.query(query, org=config.INFLUX_ORG)
+        for table in tables:
+            for record in table.records:
+                vals = record.values
+                t_val = vals.get("_time")
+                if t_val:
+                    result["timestamp"] = t_val.isoformat() if hasattr(t_val, "isoformat") else str(t_val)
+                    if t_val.tzinfo is None:
+                        t_val = t_val.replace(tzinfo=timezone.utc)
+                    age_seconds = (datetime.now(timezone.utc) - t_val).total_seconds()
+                    if age_seconds > 15.0:
+                        # Stale status means offline/disconnected
+                        result["ppg_status"] = "offline"
+                        result["temperature_sensor_status"] = "offline"
+                        result["database_status"] = "disconnected"
+                        result["hardware_mode"] = "real_hardware"
+                        client.close()
+                        return result
+                    
+                result["ppg_status"] = vals.get("ppg_status", "offline")
+                result["temperature_sensor_status"] = vals.get("temperature_sensor_status", "offline")
+                result["database_status"] = vals.get("database_status", "disconnected")
+                result["hardware_mode"] = vals.get("hardware_mode", "simulation")
+                break
+    except Exception as e:
+        logger.warning(f"Error querying system_status: {e}")
+        
+    client.close()
+    return result
 
 
 def get_data_quality(vitals: dict, window_points: list) -> dict:

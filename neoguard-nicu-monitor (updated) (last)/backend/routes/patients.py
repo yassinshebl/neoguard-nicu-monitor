@@ -108,6 +108,8 @@ def get_patients():
         humidity_status = humidity_monitor.get_status()
         detection_status = get_latest_detection()
         actuators_status = driver.get_state().to_dict()
+        
+        hw_status = influx_client.query_latest_system_status()
 
         # 5. Build final patient object structure
         baby = {
@@ -128,9 +130,9 @@ def get_patients():
                 # oxygen removed
             },
             "sensors": {
-                "respiratory": True,
-                "heartRate": True,
-                "temperature": True
+                "respiratory": hw_status.get("ppg_status") == "online",
+                "heartRate": hw_status.get("ppg_status") == "online",
+                "temperature": hw_status.get("temperature_sensor_status") == "online"
             },
             "ml": ml_data,
             "history": history,
@@ -139,7 +141,8 @@ def get_patients():
                 "thermal": thermal_status,
                 "humidity": humidity_status,
                 "detection": detection_status,
-                "actuators": actuators_status
+                "actuators": actuators_status,
+                "hardware": hw_status
             }
         }
 

@@ -4,3 +4,6 @@ adafruit-blinka
 adafruit-circuitpython-sht31d
 smbus2
 numpy
+sparkfun-qwiic-max3010x
+sparkfun-qwiic-i2c
+requests

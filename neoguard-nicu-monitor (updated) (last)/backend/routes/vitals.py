@@ -29,8 +29,8 @@ def get_latest_vitals(patient_id: str):
                 "respiration_rate": None,
                 "skin_temp": None,
                 "incubatorReadings": {
-                    "temp": 34.0,
-                    "humidity": 60.0
+                    "temp": None,
+                    "humidity": None
                 },
                 "data_quality": {
                     "has_heart_rate": False,

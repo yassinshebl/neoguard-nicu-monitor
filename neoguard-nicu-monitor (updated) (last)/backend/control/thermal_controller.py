@@ -60,9 +60,9 @@ class ThermalController:
         """
         # 1. Determine warning/critical alert status
         if temperature is None:
-            temperature_status = "Normal"
-            alarm_active = False
-            rec_action = "Incubator temperature stable. Normal operation."
+            temperature_status = "Error"
+            alarm_active = True
+            rec_action = "CRITICAL: Temperature sensor data is missing/stale! Heater disabled."
         elif temperature >= self._cfg.CRITICAL_HIGH_TEMP_C:  # default 38.0
             temperature_status = "Critical High"
             alarm_active = True

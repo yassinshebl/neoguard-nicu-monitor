@@ -227,14 +227,26 @@ def apply_apnea_detection_rules(
         ),
     }
 
+def _safe_float(val) -> Optional[float]:
+    if val is None:
+        return None
+    try:
+        f_val = float(val)
+        import math
+        if math.isnan(f_val) or math.isinf(f_val):
+            return None
+        return f_val
+    except (ValueError, TypeError):
+        return None
+
 
 # ------------------------------------------------------------------
 # Live Detection (Camera + PPG)
 # ------------------------------------------------------------------
 
 def detect_apnea_live(
-    time_since_last_breath_sec: float = 0.0,
-    max_pause_sec: float = 0.0,
+    time_since_last_breath_sec: Optional[float] = None,
+    max_pause_sec: Optional[float] = None,
     heart_rate: Optional[float] = None,
     spo2: Optional[float] = None,
     mean_rr: Optional[float] = None,
@@ -260,33 +272,49 @@ def detect_apnea_live(
     Returns:
         Detection result dictionary with classification and clinical context.
     """
-    effective_pause = max(time_since_last_breath_sec, max_pause_sec)
+    # Sanitize all inputs to protect against None, NaN, inf, or bad strings
+    t_pause = _safe_float(time_since_last_breath_sec)
+    m_pause = _safe_float(max_pause_sec)
+    hr = _safe_float(heart_rate)
+    sp = _safe_float(spo2)
+    m_rr = _safe_float(mean_rr)
+    mn_rr = _safe_float(min_rr)
+    mx_rr = _safe_float(max_rr)
+
+    # Compute effective pause safely
+    if t_pause is not None and m_pause is not None:
+        effective_pause = max(t_pause, m_pause)
+    elif t_pause is not None:
+        effective_pause = t_pause
+    elif m_pause is not None:
+        effective_pause = m_pause
+    else:
+        effective_pause = 0.0
 
     result = apply_apnea_detection_rules(
         max_pause_sec=effective_pause,
-        min_hr=heart_rate,
-        brady_min_hr=heart_rate,
-        min_spo2=spo2,
-        mean_rr=mean_rr,
-        min_rr=min_rr,
-        max_rr=max_rr,
-        mean_hr=heart_rate,
-        mean_spo2=spo2,
+        min_hr=hr,
+        brady_min_hr=hr,
+        min_spo2=sp,
+        mean_rr=m_rr,
+        min_rr=mn_rr,
+        max_rr=mx_rr,
+        mean_hr=hr,
+        mean_spo2=sp,
     )
 
     result["detection_method"] = "rule_based_live"
     result["timestamp"] = datetime.now(timezone.utc).isoformat()
-    result["live_pause_sec"] = time_since_last_breath_sec
-    result["window_max_pause_sec"] = max_pause_sec
+    result["live_pause_sec"] = t_pause
+    result["window_max_pause_sec"] = m_pause
     result["data_quality"] = {
-        "has_heart_rate": heart_rate is not None,
-        "has_spo2": spo2 is not None,
-        "has_respiration_rate": mean_rr is not None,
-        "pause_source": "live" if time_since_last_breath_sec > 0 else "window",
+        "has_heart_rate": hr is not None,
+        "has_spo2": sp is not None,
+        "has_respiration_rate": m_rr is not None,
+        "pause_source": "live" if (t_pause is not None and t_pause > 0) else "window",
     }
 
     return result
-
 
 # ------------------------------------------------------------------
 # Historical Detection (InfluxDB Window Query)

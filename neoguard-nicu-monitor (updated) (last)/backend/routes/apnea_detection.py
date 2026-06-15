@@ -23,12 +23,12 @@ router = APIRouter(prefix="/api/patients", tags=["Apnea Detection"])
 
 class LiveDetectionRequest(BaseModel):
     """Request body for live apnea detection."""
-    time_since_last_breath_sec: float = Field(
-        default=0.0,
+    time_since_last_breath_sec: Optional[float] = Field(
+        default=None,
         description="Growing real-time pause value from camera (seconds)."
     )
-    max_pause_sec: float = Field(
-        default=0.0,
+    max_pause_sec: Optional[float] = Field(
+        default=None,
         description="Longest completed pause in the rolling window (seconds)."
     )
     heart_rate: Optional[float] = Field(
@@ -42,6 +42,8 @@ class LiveDetectionRequest(BaseModel):
     mean_rr: Optional[float] = Field(default=None)
     min_rr: Optional[float] = Field(default=None)
     max_rr: Optional[float] = Field(default=None)
+    signal_quality: Optional[str] = Field(default=None)
+    store_result: bool = Field(default=True)
 
 
 # ------------------------------------------------------------------

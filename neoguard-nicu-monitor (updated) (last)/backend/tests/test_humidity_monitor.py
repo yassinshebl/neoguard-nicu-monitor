@@ -52,7 +52,7 @@ class TestHumidityStatus:
     def test_none_humidity(self, make_monitor):
         mon, _, _ = make_monitor()
         result = mon.process_humidity(None)
-        assert result["humidity_status"] == "Normal"
+        assert result["humidity_status"] == "Error"
 
 
 class TestHumidifierActuator:

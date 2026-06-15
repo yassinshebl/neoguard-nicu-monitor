@@ -56,10 +56,20 @@ def test_get_patients_compatibility(monkeypatch):
             }
         }
         
+    def mock_latest_system_status():
+        return {
+            "ppg_status": "online",
+            "temperature_sensor_status": "online",
+            "database_status": "connected",
+            "hardware_mode": "real_hardware",
+            "timestamp": "2026-05-24T07:00:00Z"
+        }
+
     monkeypatch.setattr(influx_client, "query_latest_sensor_values", mock_latest_sensor_values)
     monkeypatch.setattr(influx_client, "query_latest_incubator_values", mock_latest_incubator_values)
     monkeypatch.setattr(influx_client, "query_sensor_window", mock_sensor_window)
     monkeypatch.setattr(predictions, "get_latest_predictions", mock_latest_predictions)
+    monkeypatch.setattr(influx_client, "query_latest_system_status", mock_latest_system_status)
     
     response = client.get("/api/patients")
     assert response.status_code == 200
