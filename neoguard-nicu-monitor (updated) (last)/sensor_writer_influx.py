@@ -30,9 +30,15 @@ except ImportError:
 
 try:
     from dotenv import load_dotenv
-    load_dotenv()
+    from pathlib import Path
+    env_path = Path(__file__).resolve().parent / ".env"
+    if env_path.exists():
+        load_dotenv(dotenv_path=env_path, override=True)
+    else:
+        load_dotenv(override=True)
 except ImportError:
     pass
+
 
 logger = logging.getLogger("sensor_writer_influx")
 
@@ -563,7 +569,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--influx-org", default=os.getenv("INFLUX_ORG", "NeoGuard"))
     parser.add_argument("--influx-bucket", default=os.getenv("INFLUX_BUCKET", "sensor_data"))
     parser.add_argument("--influx-token", default=os.getenv("INFLUX_TOKEN"), help="Influx token or INFLUX_TOKEN env var")
-    parser.add_argument("--backend-url", default=os.getenv("BACKEND_URL", "http://localhost:8000"), help="NeoGuard Backend URL")
+    parser.add_argument("--backend-url", default=os.getenv("BACKEND_URL") or os.getenv("NEOGUARD_API_URL") or "https://neoguard.galalabot.app", help="NeoGuard Backend URL")
     parser.add_argument("--enable-apnea-detection-call", action="store_true", default=(os.getenv("ENABLE_APNEA_DETECTION_CALL", "false").lower() == "true"), help="Enable live forwarding")
     parser.add_argument("--api-timeout", type=float, default=float(os.getenv("API_TIMEOUT", "2.0")), help="Timeout for live API call")
 
