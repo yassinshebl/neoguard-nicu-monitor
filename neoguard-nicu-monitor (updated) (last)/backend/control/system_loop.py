@@ -248,7 +248,7 @@ async def run_system_control_loop(interval_sec: float = 3.0):
                     patient_id=patient_id,
                     event_type=f"TEMP_{temp_status.upper().replace(' ', '_')}",
                     severity=severity,
-                    message=f"Incubator temperature status changed to {temp_status} ({temp:.1f} °C).",
+                    message=f"Incubator temperature status changed to {temp_status} ({f'{temp:.1f}' if temp is not None else 'None'} °C).",
                     details={"temperature_c": temp},
                 )
                 prev_temp_status = temp_status
@@ -264,7 +264,7 @@ async def run_system_control_loop(interval_sec: float = 3.0):
                     patient_id=patient_id,
                     event_type=f"HUMIDITY_{hum_status.upper().replace(' ', '_')}",
                     severity=severity,
-                    message=f"Incubator humidity status changed to {hum_status} ({humidity:.1f}%).",
+                    message=f"Incubator humidity status changed to {hum_status} ({f'{humidity:.1f}' if humidity is not None else 'None'}%).",
                     details={
                         "humidity_pct": humidity,
                         "humidifier_active": humidity_status.get("humidifier_active", False),
