@@ -10,6 +10,8 @@ import PreventionPanel from './PreventionPanel';
 import ThermalPanel from './ThermalPanel';
 import EventLog from './EventLog';
 import SimulationPanel from './SimulationPanel';
+import DetectionPanel from './DetectionPanel';
+import HumidityPanel from './HumidityPanel';
 
 interface PatientDetailProps {
   baby: Baby;
@@ -263,6 +265,9 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
             onStateChanged={refreshPatientData}
           />
 
+          {/* Live Apnea Detection */}
+          <DetectionPanel status={baby.systemStatus?.detection} />
+
           {/* Incubator Environment Panel */}
           <div className="bg-slate-900 text-white p-6 rounded-3xl shadow-xl space-y-6">
             <h3 className="font-bold flex items-center gap-2 text-cyan-400">
@@ -296,6 +301,9 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
 
           {/* Thermal Control Panel */}
           <ThermalPanel status={baby.systemStatus?.thermal} />
+
+          {/* Humidity Control Panel */}
+          <HumidityPanel status={baby.systemStatus?.humidity} />
 
           <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-6">
             <h3 className="font-bold text-slate-800 flex items-center gap-2">

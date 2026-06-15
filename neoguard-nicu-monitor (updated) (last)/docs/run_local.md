@@ -12,7 +12,7 @@ graph TD
     FastAPI <--> |Query / Write system_events| InfluxDB[(InfluxDB v2)]
     DataWriter[data_writer.py / Simulator] --> |Write physiological_vitals & environment| InfluxDB
     Seeder[seed_influx_demo_data.py] -.-> |Seed historical trend data| InfluxDB
-    FastAPI --> |GPIO / Simulation Log| Actuators[Actuators: Vibrator, Heater, Fan, Buzzer]
+    FastAPI --> |GPIO / Simulation Log| Actuators[Actuators: Vibrator, Heater, Fan, Humidifier, Buzzer]
 ```
 
 ---
@@ -121,7 +121,7 @@ To run the automated test suite covering all state machine transitions, hysteres
 ```bash
 python -m pytest
 ```
-All 121 tests should pass successfully.
+All 165 tests should pass successfully.
 
 ---
 

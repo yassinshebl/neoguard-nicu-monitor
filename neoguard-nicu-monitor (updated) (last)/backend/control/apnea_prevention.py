@@ -1,25 +1,29 @@
 """
-NeoGuard Apnea Prevention State Machine
-=========================================
+NeoGuard Apnea Prevention State Machine (v2 — SVS + Rescue)
+============================================================
 
-Implements the core apnea prevention behaviour:
+Implements the apnea prevention and rescue vibration behaviour:
 
-When the ML model predicts MEDIUM or HIGH apnea risk:
-  1. Start a preventive mattress-vibration session (10 min default).
+SVS (Smart Vibratory Stimulation) — Preventive:
+  When the ML model predicts MEDIUM or HIGH apnea risk:
+  1. Start SVS session on 4 motors (10 min default, stochastic pattern).
   2. During the session, vibrators alternate ON/OFF.
   3. Continue monitoring sensors and writing to InfluxDB.
   4. Do NOT restart the timer on repeated elevated predictions.
-  5. After session completes, enter cooldown.
+  5. After session completes, enter cooldown (5 min default).
 
-If a CONFIRMED apnea event is detected:
-  - Stop vibration immediately.
-  - Enter EMERGENCY_STOPPED state.
+Rescue Vibration — Reactive (triggered by confirmed apnea):
+  1. Immediately STOP any active SVS session.
+  2. Start rescue vibration on 1 motor (20 sec, constant high-frequency).
+  3. After 20 seconds, stop rescue and recheck breathing.
+  4. Priority: Detection ALWAYS overrides Prediction.
 
 States:
   IDLE              → Waiting. Ready to accept trigger.
-  PREVENTION_ACTIVE → Vibrating session in progress.
-  COOLDOWN          → Post-session cooldown. Cannot retrigger.
-  EMERGENCY_STOPPED → Confirmed apnea stopped the session.
+  SVS_ACTIVE        → SVS prevention session in progress.
+  SVS_COOLDOWN      → Post-SVS cooldown. Cannot retrigger SVS.
+  RESCUE_ACTIVE     → Rescue vibration in progress (confirmed apnea).
+  EMERGENCY_STOPPED → Post-rescue / awaiting clinical acknowledgement.
   DISABLED          → Prevention system is disabled by config.
 
 This module is non-blocking. It uses a time-checking approach
@@ -37,15 +41,20 @@ logger = logging.getLogger(__name__)
 
 class PreventionState(str, Enum):
     IDLE = "IDLE"
-    PREVENTION_ACTIVE = "PREVENTION_ACTIVE"
-    COOLDOWN = "COOLDOWN"
+    SVS_ACTIVE = "SVS_ACTIVE"
+    SVS_COOLDOWN = "SVS_COOLDOWN"
+    RESCUE_ACTIVE = "RESCUE_ACTIVE"
     EMERGENCY_STOPPED = "EMERGENCY_STOPPED"
     DISABLED = "DISABLED"
+
+    # Backward compatibility aliases
+    PREVENTION_ACTIVE = "SVS_ACTIVE"
+    COOLDOWN = "SVS_COOLDOWN"
 
 
 class ApneaPreventionManager:
     """
-    Non-blocking state machine for the apnea prevention system.
+    Non-blocking state machine for the apnea prevention and rescue system.
 
     Designed to be polled periodically (e.g. every sensor cycle or
     every API request). Uses a configurable clock function so tests
@@ -54,6 +63,7 @@ class ApneaPreventionManager:
     Args:
         actuator_driver: An ActuatorDriver instance (simulation or real).
         config: NeoGuardConfig instance.
+        arduino_client: Optional ArduinoVibrationClient for serial motors.
         clock: A callable that returns the current time as a float
                (seconds since epoch). Defaults to time.time.
         on_event: Optional callback for logging events. Called with
@@ -64,6 +74,7 @@ class ApneaPreventionManager:
         self,
         actuator_driver,
         config,
+        arduino_client=None,
         clock: Optional[Callable[[], float]] = None,
         on_event: Optional[Callable] = None,
     ):
@@ -71,6 +82,7 @@ class ApneaPreventionManager:
 
         self._driver = actuator_driver
         self._cfg = config
+        self._arduino = arduino_client
         self._clock = clock or _time.time
         self._on_event = on_event
 
@@ -81,17 +93,24 @@ class ApneaPreventionManager:
             else PreventionState.IDLE
         )
 
-        # Session tracking
-        self._session_start_time: Optional[float] = None
-        self._session_end_time: Optional[float] = None
+        # SVS session tracking
+        self._svs_start_time: Optional[float] = None
+        self._svs_end_time: Optional[float] = None
         self._cooldown_start_time: Optional[float] = None
         self._cooldown_end_time: Optional[float] = None
-        self._vibration_active: bool = False
+        self._svs_vibration_active: bool = False
         self._trigger_risk_level: Optional[str] = None
         self._trigger_probability: Optional[float] = None
 
-        # Ensure vibrators are OFF at init
+        # Rescue tracking
+        self._rescue_start_time: Optional[float] = None
+        self._rescue_end_time: Optional[float] = None
+        self._rescue_active: bool = False
+
+        # Ensure motors are OFF at init
         self._driver.set_vibrators(False)
+        if self._arduino:
+            self._arduino.stop_all()
 
     # ------------------------------------------------------------------
     # Public API
@@ -101,20 +120,27 @@ class ApneaPreventionManager:
         """Return the current prevention system status for API exposure."""
         now = self._clock()
 
-        session_remaining = 0.0
+        svs_remaining = 0.0
         cooldown_remaining = 0.0
+        rescue_remaining = 0.0
 
-        if self._state == PreventionState.PREVENTION_ACTIVE and self._session_end_time:
-            session_remaining = max(0.0, self._session_end_time - now)
+        if self._state == PreventionState.SVS_ACTIVE and self._svs_end_time:
+            svs_remaining = max(0.0, self._svs_end_time - now)
 
-        if self._state == PreventionState.COOLDOWN and self._cooldown_end_time:
+        if self._state == PreventionState.SVS_COOLDOWN and self._cooldown_end_time:
             cooldown_remaining = max(0.0, self._cooldown_end_time - now)
+
+        if self._state == PreventionState.RESCUE_ACTIVE and self._rescue_end_time:
+            rescue_remaining = max(0.0, self._rescue_end_time - now)
 
         return {
             "prevention_state": self._state.value,
-            "vibration_active": self._vibration_active,
-            "session_remaining_sec": round(session_remaining, 1),
+            "svs_active": self._svs_vibration_active,
+            "rescue_active": self._rescue_active,
+            "vibration_active": self._svs_vibration_active or self._rescue_active,
+            "svs_remaining_sec": round(svs_remaining, 1),
             "cooldown_remaining_sec": round(cooldown_remaining, 1),
+            "rescue_remaining_sec": round(rescue_remaining, 1),
             "trigger_risk_level": self._trigger_risk_level,
             "trigger_probability": self._trigger_probability,
         }
@@ -125,14 +151,24 @@ class ApneaPreventionManager:
 
     @property
     def vibration_active(self) -> bool:
-        return self._vibration_active
+        """True if any vibration (SVS or rescue) is currently running."""
+        return self._svs_vibration_active or self._rescue_active
+
+    @property
+    def svs_active(self) -> bool:
+        return self._svs_vibration_active
+
+    @property
+    def rescue_active(self) -> bool:
+        return self._rescue_active
 
     def on_apnea_prediction(self, risk_level: str, probability: float) -> None:
         """
         Called when a new apnea ML prediction is received.
 
-        Only starts a new session if the risk is MEDIUM or HIGH
+        Only starts a new SVS session if the risk is MEDIUM or HIGH
         and the system is currently IDLE (not already active or cooling down).
+        Does NOT trigger during RESCUE_ACTIVE — rescue has priority.
 
         Args:
             risk_level: "low", "medium", or "high" (case-insensitive).
@@ -163,17 +199,22 @@ class ApneaPreventionManager:
         })
 
         if self._state == PreventionState.IDLE:
-            self._start_session(level, probability)
-        elif self._state == PreventionState.PREVENTION_ACTIVE:
+            self._start_svs_session(level, probability)
+        elif self._state == PreventionState.SVS_ACTIVE:
             # Do NOT restart the timer — just log that we got another prediction
             logger.info(
-                f"[PREVENTION] Elevated prediction during active session "
+                f"[PREVENTION] Elevated prediction during active SVS session "
                 f"(level={level}, prob={probability:.3f}) — timer NOT restarted"
             )
-        elif self._state == PreventionState.COOLDOWN:
+        elif self._state == PreventionState.SVS_COOLDOWN:
             logger.info(
-                f"[PREVENTION] Elevated prediction during cooldown "
+                f"[PREVENTION] Elevated prediction during SVS cooldown "
                 f"(level={level}, prob={probability:.3f}) — session NOT restarted"
+            )
+        elif self._state == PreventionState.RESCUE_ACTIVE:
+            logger.info(
+                f"[PREVENTION] Elevated prediction during RESCUE — ignored "
+                f"(level={level}, prob={probability:.3f})"
             )
         elif self._state == PreventionState.DISABLED:
             logger.info("[PREVENTION] Prevention is DISABLED — ignoring trigger")
@@ -181,20 +222,39 @@ class ApneaPreventionManager:
     def on_confirmed_apnea(self) -> None:
         """
         Called when a confirmed apnea event is detected.
-        Immediately stops vibration and enters EMERGENCY_STOPPED.
+        Priority rule: Immediately stops SVS and starts RESCUE.
         """
-        logger.warning("[PREVENTION] CONFIRMED APNEA — stopping vibration immediately")
+        logger.warning("[PREVENTION] CONFIRMED APNEA — priority override")
 
-        self._vibration_active = False
-        self._driver.set_vibrators(False)
+        # Step 1: Stop any active SVS
+        if self._state == PreventionState.SVS_ACTIVE:
+            self._stop_svs()
+            self._emit_event("SVS_SESSION_CANCELLED", {
+                "reason": "confirmed_apnea_override",
+            })
 
-        self._state = PreventionState.EMERGENCY_STOPPED
-        self._session_start_time = None
-        self._session_end_time = None
+        # Step 2: Start rescue vibration
+        self._start_rescue()
 
-        self._emit_event("PREVENTION_SESSION_CANCELLED", {
-            "reason": "confirmed_apnea",
-        })
+    def on_rescue_recheck(self, breathing_restored: bool) -> None:
+        """
+        Called after rescue vibration completes and breathing is rechecked.
+
+        Args:
+            breathing_restored: True if the infant resumed breathing.
+        """
+        if breathing_restored:
+            logger.info("[PREVENTION] Breathing restored after rescue — returning to IDLE")
+            self._state = PreventionState.IDLE
+            self._trigger_risk_level = None
+            self._trigger_probability = None
+            self._emit_event("RESCUE_BREATHING_RESTORED", {})
+        else:
+            logger.warning("[PREVENTION] Breathing NOT restored after rescue — EMERGENCY_STOPPED")
+            self._state = PreventionState.EMERGENCY_STOPPED
+            self._emit_event("RESCUE_BREATHING_NOT_RESTORED", {
+                "message": "Immediate clinical intervention required",
+            })
 
     def acknowledge_emergency(self) -> None:
         """
@@ -214,19 +274,21 @@ class ApneaPreventionManager:
         """
         now = self._clock()
 
-        if self._state == PreventionState.PREVENTION_ACTIVE:
-            self._tick_session(now)
-        elif self._state == PreventionState.COOLDOWN:
+        if self._state == PreventionState.SVS_ACTIVE:
+            self._tick_svs_session(now)
+        elif self._state == PreventionState.SVS_COOLDOWN:
             self._tick_cooldown(now)
+        elif self._state == PreventionState.RESCUE_ACTIVE:
+            self._tick_rescue(now)
 
     def disable(self) -> None:
         """Disable the prevention system. Stops any active session."""
-        if self._state == PreventionState.PREVENTION_ACTIVE:
-            self._vibration_active = False
-            self._driver.set_vibrators(False)
-            self._emit_event("PREVENTION_SESSION_CANCELLED", {
-                "reason": "disabled",
-            })
+        if self._state == PreventionState.SVS_ACTIVE:
+            self._stop_svs()
+            self._emit_event("SVS_SESSION_CANCELLED", {"reason": "disabled"})
+        elif self._state == PreventionState.RESCUE_ACTIVE:
+            self._stop_rescue()
+            self._emit_event("RESCUE_CANCELLED", {"reason": "disabled"})
         self._state = PreventionState.DISABLED
         logger.info("[PREVENTION] Prevention system DISABLED")
 
@@ -237,44 +299,46 @@ class ApneaPreventionManager:
             logger.info("[PREVENTION] Prevention system ENABLED")
 
     # ------------------------------------------------------------------
-    # Internal Methods
+    # SVS Internal Methods
     # ------------------------------------------------------------------
 
-    def _start_session(self, risk_level: str, probability: float) -> None:
-        """Begin a new prevention session."""
+    def _start_svs_session(self, risk_level: str, probability: float) -> None:
+        """Begin a new SVS prevention session."""
         now = self._clock()
 
-        self._state = PreventionState.PREVENTION_ACTIVE
-        self._session_start_time = now
-        self._session_end_time = now + self._cfg.PREVENTION_SESSION_DURATION_SEC
+        self._state = PreventionState.SVS_ACTIVE
+        self._svs_start_time = now
+        self._svs_end_time = now + self._cfg.PREVENTION_SESSION_DURATION_SEC
         self._trigger_risk_level = risk_level
         self._trigger_probability = probability
 
         logger.info(
-            f"[PREVENTION] Session STARTED (trigger: {risk_level}, "
+            f"[PREVENTION] SVS Session STARTED (trigger: {risk_level}, "
             f"prob={probability:.3f}, duration={self._cfg.PREVENTION_SESSION_DURATION_SEC}s)"
         )
 
-        self._emit_event("PREVENTION_SESSION_STARTED", {
+        self._emit_event("SVS_SESSION_STARTED", {
             "risk_level": risk_level,
             "probability": probability,
             "session_duration_sec": self._cfg.PREVENTION_SESSION_DURATION_SEC,
         })
 
         # Start first vibration ON cycle
-        self._vibration_active = True
+        self._svs_vibration_active = True
         self._driver.set_vibrators(True)
-        self._emit_event("VIBRATION_ON", {})
+        if self._arduino:
+            self._arduino.svs_start()
+        self._emit_event("SVS_VIBRATION_ON", {})
 
-    def _tick_session(self, now: float) -> None:
-        """Advance the session: check expiry, toggle vibration."""
-        if self._session_end_time and now >= self._session_end_time:
-            self._complete_session()
+    def _tick_svs_session(self, now: float) -> None:
+        """Advance the SVS session: check expiry, toggle vibration."""
+        if self._svs_end_time and now >= self._svs_end_time:
+            self._complete_svs_session()
             return
 
         # Determine vibration phase within the ON/OFF cycle
-        assert self._session_start_time is not None
-        elapsed_in_session = now - self._session_start_time
+        assert self._svs_start_time is not None
+        elapsed_in_session = now - self._svs_start_time
         cycle_duration = self._cfg.VIBRATION_ON_SEC + self._cfg.VIBRATION_OFF_SEC
 
         if cycle_duration <= 0:
@@ -283,48 +347,116 @@ class ApneaPreventionManager:
         position_in_cycle = elapsed_in_session % cycle_duration
         should_be_on = position_in_cycle < self._cfg.VIBRATION_ON_SEC
 
-        if should_be_on and not self._vibration_active:
-            self._vibration_active = True
+        if should_be_on and not self._svs_vibration_active:
+            self._svs_vibration_active = True
             self._driver.set_vibrators(True)
-            self._emit_event("VIBRATION_ON", {})
-        elif not should_be_on and self._vibration_active:
-            self._vibration_active = False
+            if self._arduino:
+                self._arduino.svs_start()
+            self._emit_event("SVS_VIBRATION_ON", {})
+        elif not should_be_on and self._svs_vibration_active:
+            self._svs_vibration_active = False
             self._driver.set_vibrators(False)
-            self._emit_event("VIBRATION_OFF", {})
+            if self._arduino:
+                self._arduino.svs_stop()
+            self._emit_event("SVS_VIBRATION_OFF", {})
 
-    def _complete_session(self) -> None:
-        """Called when the session timer expires."""
-        self._vibration_active = False
-        self._driver.set_vibrators(False)
+    def _complete_svs_session(self) -> None:
+        """Called when the SVS session timer expires."""
+        self._stop_svs()
 
-        logger.info("[PREVENTION] Session COMPLETED — entering cooldown")
+        logger.info("[PREVENTION] SVS Session COMPLETED — entering cooldown")
 
-        self._emit_event("PREVENTION_SESSION_COMPLETED", {
+        self._emit_event("SVS_SESSION_COMPLETED", {
             "session_duration_sec": self._cfg.PREVENTION_SESSION_DURATION_SEC,
         })
 
         now = self._clock()
-        self._state = PreventionState.COOLDOWN
+        self._state = PreventionState.SVS_COOLDOWN
         self._cooldown_start_time = now
         self._cooldown_end_time = now + self._cfg.PREVENTION_COOLDOWN_SEC
-        self._session_start_time = None
-        self._session_end_time = None
 
-        self._emit_event("PREVENTION_COOLDOWN_STARTED", {
+        self._emit_event("SVS_COOLDOWN_STARTED", {
             "cooldown_duration_sec": self._cfg.PREVENTION_COOLDOWN_SEC,
         })
 
+    def _stop_svs(self) -> None:
+        """Stop SVS vibration and reset SVS state vars."""
+        self._svs_vibration_active = False
+        self._driver.set_vibrators(False)
+        if self._arduino:
+            self._arduino.svs_stop()
+        self._svs_start_time = None
+        self._svs_end_time = None
+
     def _tick_cooldown(self, now: float) -> None:
-        """Check if cooldown has expired."""
+        """Check if SVS cooldown has expired."""
         if self._cooldown_end_time and now >= self._cooldown_end_time:
-            logger.info("[PREVENTION] Cooldown COMPLETED — returning to IDLE")
+            logger.info("[PREVENTION] SVS Cooldown COMPLETED — returning to IDLE")
             self._state = PreventionState.IDLE
             self._cooldown_start_time = None
             self._cooldown_end_time = None
             self._trigger_risk_level = None
             self._trigger_probability = None
 
-            self._emit_event("PREVENTION_COOLDOWN_COMPLETED", {})
+            self._emit_event("SVS_COOLDOWN_COMPLETED", {})
+
+    # ------------------------------------------------------------------
+    # Rescue Internal Methods
+    # ------------------------------------------------------------------
+
+    def _start_rescue(self) -> None:
+        """Begin rescue vibration (confirmed apnea response)."""
+        now = self._clock()
+
+        self._state = PreventionState.RESCUE_ACTIVE
+        self._rescue_start_time = now
+        self._rescue_end_time = now + self._cfg.RESCUE_VIBRATION_DURATION_SEC
+        self._rescue_active = True
+
+        # Activate rescue motor
+        self._driver.set_vibrators(True)
+        if self._arduino:
+            self._arduino.rescue_start()
+
+        logger.warning(
+            f"[PREVENTION] RESCUE vibration STARTED "
+            f"(duration={self._cfg.RESCUE_VIBRATION_DURATION_SEC}s)"
+        )
+
+        self._emit_event("RESCUE_STARTED", {
+            "rescue_duration_sec": self._cfg.RESCUE_VIBRATION_DURATION_SEC,
+            "reason": "confirmed_apnea",
+        })
+
+    def _tick_rescue(self, now: float) -> None:
+        """Check if rescue vibration timer has expired."""
+        if self._rescue_end_time and now >= self._rescue_end_time:
+            self._stop_rescue()
+
+            logger.info("[PREVENTION] RESCUE vibration COMPLETED — awaiting recheck")
+
+            self._emit_event("RESCUE_COMPLETED", {
+                "duration_sec": self._cfg.RESCUE_VIBRATION_DURATION_SEC,
+            })
+
+            # After rescue, enter EMERGENCY_STOPPED awaiting recheck/acknowledgement
+            self._state = PreventionState.EMERGENCY_STOPPED
+            self._emit_event("RESCUE_RECHECK_NEEDED", {
+                "message": "Rescue vibration completed. Recheck breathing status.",
+            })
+
+    def _stop_rescue(self) -> None:
+        """Stop rescue vibration and reset rescue state vars."""
+        self._rescue_active = False
+        self._driver.set_vibrators(False)
+        if self._arduino:
+            self._arduino.rescue_stop()
+        self._rescue_start_time = None
+        self._rescue_end_time = None
+
+    # ------------------------------------------------------------------
+    # Event Emission
+    # ------------------------------------------------------------------
 
     def _emit_event(self, event_type: str, details: dict) -> None:
         """Emit an event for logging and InfluxDB integration."""

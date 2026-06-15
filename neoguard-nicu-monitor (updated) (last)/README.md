@@ -6,33 +6,94 @@ Welcome to **NeoGuard**, an integrated physical neonatal ICU patient telemetry m
 
 ## Key System Features
 
-- **Rule-Based Apnea Prevention State Machine**: Evaluates real-time apnea probabilities from scikit-learn models. Automatically triggers a mattress vibration motor (`GPIO BCM 17`) to stimulate the infant's breathing, tracking cycles of vibration/rest and managing safe cooldown timers.
-- **Confirmed Apnea Emergency Stop**: Processes real-time respiration signals, handles motion artifacts when mattress vibration is active, and halts stimulation when patient vitals reach critical thresholds (`SpO₂ < 80%`, `HR < 60 bpm`, or 30s absence), sounding a safety buzzer (`GPIO BCM 23`) and requesting manual caregiver acknowledgment.
-- **Hysteresis Thermal Controller**: Actively monitors air temperature and adjusts a heating element (`GPIO BCM 27`) and air fan (`GPIO BCM 22`) using hysteresis threshold logic to maintain stable internal warmth. Features fan post-run cooldowns to purge excess residual heat.
-- **InfluxDB System Event Logging**: Automatically records actuator state transitions, safety overrides, and clinical alarms to a dedicated `system_events` time-series measurement.
-- **Interactive Simulation Controls**: Features developer overlays in the frontend to trigger apnea, sepsis, thermal, and humidity overrides to verify edge scenarios.
-- **Absolute Oxygen Exclusion**: All FiO₂ and incubator oxygen concentration logic is completely excluded from active databases, query clients, APIs, and dashboards, preserving physiological blood oximetry (`SpO₂`) as a vital sign.
+- **Rule-Based Apnea Detection (v3)**: Real-time classification of breathing patterns into 5 severity levels: `no_apnea`, `warning_pause`, `cardiorespiratory_warning`, `apnea_event`, and `critical_event`. Outputs `rescue_action_requested` to trigger physical rescue vibration, `is_actionable` for dashboard alerts, and `data_quality` metrics.
+- **ML Apnea Prediction (Random Forest)**: Runs every 60 seconds on a 7.5-minute feature window. Predicts future apnea risk (`Low`/`Medium`/`High`) and triggers preventive SVS mattress vibration when elevated.
+- **ML Sepsis Prediction (Ridge Regression)**: Runs every 300 seconds on a 6-hour feature window. Outputs physiological deterioration percentage, risk level (`Low`/`Moderate`/`High`/`Critical`), and clinical recommendations.
+- **SVS Prevention Vibration State Machine**: When ML predicts medium/high apnea risk, starts a 10-minute SVS session on 4 mattress motors (stochastic ON/OFF pattern via Arduino). Includes 5-minute cooldown. Does NOT restart on repeated predictions.
+- **Rescue Vibration (Priority Override)**: When confirmed apnea is detected by the rule engine, any active SVS session is immediately cancelled and a single rescue motor activates for 20 seconds. Priority: Detection ALWAYS overrides Prediction.
+- **Hysteresis Thermal Controller**: Controls heater (`GPIO 12`) and fan (`GPIO 17`) using hysteresis deadband logic (ON below 36.2°C, OFF above 36.7°C). Fan continues running 30s after heater shutdown to dissipate residual heat. Safety buzzer (`GPIO 23`) sounds on critical temperatures.
+- **Humidity Monitor & Humidifier Control**: Controls humidifier relay (`GPIO 27`) using hysteresis (ON below 40% RH, OFF above 60% RH). Dashboard warnings at 70%+.
+- **Arduino Vibration Controller**: Pi communicates with Arduino Uno via serial USB. Arduino drives 5x DRV2605L haptic motors through a TCA9548A I2C multiplexer. Supports `SVS_START`, `RESCUE_START`, `STOP_ALL` commands.
+- **InfluxDB System Event Logging**: All state transitions, detection events, actuator changes, prediction results, and clinical alarms are persisted to InfluxDB time-series measurements.
+- **Read-Only GET Endpoints**: All GET API endpoints are strictly read-only — they never trigger actuator state changes. Actuator control is exclusive to the background system loop.
+- **No Fake Default Sensor Values**: When InfluxDB returns no data, the API propagates `null` values to the frontend instead of masking failures with hardcoded defaults. The dashboard handles "No data" states gracefully.
+- **Interactive Simulation Controls**: Developer overlays in the frontend to trigger apnea, sepsis, thermal, and humidity overrides for testing.
 
 ---
 
 ## Project Structure
 
-The project has been organized into clean, dedicated directories:
-
-* **[backend/]**: Contains the modern Python **FastAPI** service which runs the background actuator control loop, connects to InfluxDB, runs ML inference from binary pickled models, and exposes REST APIs. Includes a robust `pytest` unit test suite under `/tests/`.
-* **[frontend/]**: Houses the modern **React Web Client** (Vite + TypeScript) which connects to the FastAPI backend, displays live telemetry, hosts real-time ML diagnostic assessment cards, and features control overrides.
-* **[docs/]**: Detailed technical deployment, configuration, and setup guides.
-* **Pi Edge Telemetry & Actuator Drivers**:
-  - `sensor_writer_influx.py` / `read_sensors_backend_format.py`: Core hardware modules deployed on the Raspberry Pi node to write physical SHT31 ambient and MAX30102 pulse oximeter readings directly to InfluxDB.
-  - `backend/actuators/driver.py`: Hardware abstraction layer (HAL) mapping simulated controls to physical Pi GPIO actuators.
-* **Continuous Stream Simulator**:
-  - `data_writer.py` / `sim.py`: A continuous background vital signs stream generator for local software-only testing.
+```text
+neoguard-nicu-monitor/
+├── backend/
+│   ├── main.py                          # FastAPI entrypoint + lifespan
+│   ├── config.py                        # InfluxDB connection config
+│   ├── neoguard_config.py               # Central configuration (all thresholds)
+│   ├── actuators/
+│   │   ├── driver.py                    # HAL: SimulationDriver / RaspberryPiGPIODriver
+│   │   └── arduino_vibration_client.py  # Serial USB client for Arduino motors
+│   ├── control/
+│   │   ├── system_loop.py               # Background control loop (3s interval)
+│   │   ├── system_state.py              # Singleton state instances
+│   │   ├── apnea_prevention.py          # SVS + Rescue state machine
+│   │   ├── breathing_monitor.py         # Rolling-window breath detection
+│   │   ├── thermal_controller.py        # Heater/fan hysteresis
+│   │   ├── humidity_monitor.py          # Humidifier hysteresis
+│   │   └── sepsis_advisory.py           # Sepsis risk classification
+│   ├── ml/
+│   │   ├── apnea_detection_service.py   # Rule-based apnea detection v3
+│   │   ├── apnea_service.py             # ML apnea prediction (Random Forest)
+│   │   ├── sepsis_service.py            # ML sepsis prediction (Ridge)
+│   │   ├── feature_extraction.py        # Time-series feature engineering
+│   │   └── model_loader.py              # Pickle model loading
+│   ├── db/
+│   │   ├── influx_client.py             # InfluxDB read/write client
+│   │   └── event_logger.py              # System event persistence
+│   ├── routes/
+│   │   ├── patients.py                  # GET /api/patients (read-only)
+│   │   ├── system_status.py             # GET /api/system/status (read-only)
+│   │   ├── predictions.py               # POST/GET ML prediction endpoints
+│   │   ├── apnea_detection.py           # POST/GET detection endpoints
+│   │   ├── prevention.py                # POST enable/disable/acknowledge
+│   │   ├── simulation.py                # POST simulation overrides
+│   │   └── vitals.py, health.py, events.py, debug.py
+│   └── tests/                           # 165 unit tests (pytest)
+├── frontend/
+│   ├── components/
+│   │   ├── Dashboard.tsx                # Patient list overview
+│   │   ├── PatientDetail.tsx            # Detailed patient view
+│   │   ├── DetectionPanel.tsx           # Live apnea detection card
+│   │   ├── PreventionPanel.tsx          # SVS/Rescue status card
+│   │   ├── HumidityPanel.tsx            # Humidity + humidifier card
+│   │   └── ...                          # ThermalPanel, EventLog, SimulationPanel
+│   └── services/api.ts                  # Frontend API integration
+├── sensor_writer_influx.py              # Pi sensor → InfluxDB stream
+├── data_writer.py                       # Local PC data simulator
+├── docs/
+│   ├── run_local.md                     # Local PC development guide
+│   ├── run_raspberry_pi.md              # Full hardware deployment guide
+│   ├── integration_audit.md             # Architecture reference
+│   └── server_deployment_log.md         # Cloud deployment log
+└── arduino/vibration_controller/
+    └── vibration_controller.ino          # Arduino DRV2605L motor firmware
+```
 
 ---
 
 ## Quick Start & Deployment Guides
 
-For step-by-step setup, configuration, and execution instructions, please read our dedicated guides inside the `docs/` folder:
+| Guide | Description |
+|:------|:------------|
+| 💻 [**Local PC Development Setup**](docs/run_local.md) | InfluxDB setup, data simulation, FastAPI backend, React dashboard |
+| 🍓 [**Raspberry Pi Hardware Deployment**](docs/run_raspberry_pi.md) | Full wiring, GPIO config, Arduino serial, sensor streaming, systemd services |
+| 🌐 [**Server Deployment Log**](docs/server_deployment_log.md) | DigitalOcean cloud deployment configuration |
+| 📋 [**Integration Audit**](docs/integration_audit.md) | InfluxDB schema, ML model specs, API contract |
 
-1. 💻 **[Local PC Development Setup Guide](/docs/run_local.md)**: Outlines setting up a local InfluxDB instance, seeding telemetry, launching the FastAPI backend server, and running the Vite React dashboard.
-2. 🍓 **[Raspberry Pi Edge Hardware Deployment Guide](/docs/run_raspberry_pi.md)**: Walks you through physical SHT31/MAX30102 wiring, connecting GPIO actuator pins, enabling hardware interfaces on the Pi, and running sensor streams.
+---
+
+## Running the Tests
+
+```bash
+python -m pytest backend/tests -v
+# Expected: 165 passed
+```

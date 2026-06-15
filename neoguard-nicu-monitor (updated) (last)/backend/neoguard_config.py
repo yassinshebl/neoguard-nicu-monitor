@@ -54,6 +54,14 @@ def _env_int(key: str, default: int) -> int:
         return default
 
 
+def _env_str(key: str, default: str) -> str:
+    """Read a string from an environment variable."""
+    val = os.getenv(key)
+    if val is None:
+        return default
+    return val.strip()
+
+
 @dataclass
 class NeoGuardConfig:
     """
@@ -79,17 +87,38 @@ class NeoGuardConfig:
     )
 
     # ------------------------------------------------------------------
-    # Apnea Prevention System
+    # Arduino Serial Vibration Motor Interface
+    # ------------------------------------------------------------------
+    # Master switch for Arduino serial communication.
+    # When False, vibration commands are logged but not sent over serial.
+    ARDUINO_SERIAL_ENABLED: bool = field(
+        default_factory=lambda: _env_bool("ARDUINO_SERIAL_ENABLED", False)
+    )
+    # Serial port path (Linux/Pi: /dev/ttyACM0, Windows: COM3, etc.)
+    ARDUINO_SERIAL_PORT: str = field(
+        default_factory=lambda: _env_str("ARDUINO_SERIAL_PORT", "/dev/ttyACM0")
+    )
+    # Baud rate for Arduino serial communication.
+    ARDUINO_BAUD_RATE: int = field(
+        default_factory=lambda: _env_int("ARDUINO_BAUD_RATE", 115200)
+    )
+
+    # ------------------------------------------------------------------
+    # Apnea Prevention System (SVS — Smart Vibratory Stimulation)
     # ------------------------------------------------------------------
     # Master switch — set to False to disable prevention entirely.
     PREVENTION_ENABLED: bool = field(
         default_factory=lambda: _env_bool("PREVENTION_ENABLED", True)
     )
 
-    # Total duration of a single prevention session (seconds).
+    # Total duration of a single SVS prevention session (seconds).
     # Prototype default: 10 minutes = 600 s.
     PREVENTION_SESSION_DURATION_SEC: int = field(
         default_factory=lambda: _env_int("PREVENTION_SESSION_DURATION_SEC", 600)
+    )
+    # Alias for readability in SVS-specific code.
+    SVS_SESSION_DURATION_SEC: int = field(
+        default_factory=lambda: _env_int("SVS_SESSION_DURATION_SEC", 600)
     )
 
     # Vibration motor ON time within a session cycle (seconds).
@@ -106,6 +135,19 @@ class NeoGuardConfig:
     # During cooldown, new elevated predictions do NOT restart a session.
     PREVENTION_COOLDOWN_SEC: int = field(
         default_factory=lambda: _env_int("PREVENTION_COOLDOWN_SEC", 300)
+    )
+    # Alias for readability.
+    SVS_COOLDOWN_SEC: int = field(
+        default_factory=lambda: _env_int("SVS_COOLDOWN_SEC", 300)
+    )
+
+    # ------------------------------------------------------------------
+    # Rescue Vibration (triggered by confirmed apnea detection)
+    # ------------------------------------------------------------------
+    # Duration of the rescue vibration burst (seconds).
+    # After this, breathing is rechecked.
+    RESCUE_VIBRATION_DURATION_SEC: int = field(
+        default_factory=lambda: _env_int("RESCUE_VIBRATION_DURATION_SEC", 20)
     )
 
     # ------------------------------------------------------------------
@@ -178,13 +220,29 @@ class NeoGuardConfig:
     )
 
     # ------------------------------------------------------------------
-    # Humidity Monitoring (monitoring only — no actuator)
+    # Humidity Monitoring (Status Thresholds)
     # ------------------------------------------------------------------
     HUMIDITY_LOW_THRESHOLD: float = field(
         default_factory=lambda: _env_float("HUMIDITY_LOW_THRESHOLD", 40.0)
     )
     HUMIDITY_HIGH_THRESHOLD: float = field(
         default_factory=lambda: _env_float("HUMIDITY_HIGH_THRESHOLD", 70.0)
+    )
+
+    # ------------------------------------------------------------------
+    # Humidity Actuator Control (Humidifier Relay)
+    # ------------------------------------------------------------------
+    # Humidifier turns ON when humidity drops below this %.
+    HUMIDIFIER_ON_BELOW_PCT: float = field(
+        default_factory=lambda: _env_float("HUMIDIFIER_ON_BELOW_PCT", 40.0)
+    )
+    # Humidifier turns OFF when humidity rises above this %.
+    HUMIDIFIER_OFF_ABOVE_PCT: float = field(
+        default_factory=lambda: _env_float("HUMIDIFIER_OFF_ABOVE_PCT", 60.0)
+    )
+    # High humidity warning threshold for dashboard alert.
+    HUMIDITY_HIGH_WARNING_PCT: float = field(
+        default_factory=lambda: _env_float("HUMIDITY_HIGH_WARNING_PCT", 70.0)
     )
 
     # ------------------------------------------------------------------
@@ -203,17 +261,33 @@ class NeoGuardConfig:
     # ------------------------------------------------------------------
     # Only used when GPIO_ENABLED=True and SIMULATION_MODE=False.
     # Change these to match your physical wiring.
-    GPIO_PIN_VIBRATOR: int = field(
-        default_factory=lambda: _env_int("GPIO_PIN_VIBRATOR", 17)
-    )
+    #
+    # NOTE: Vibration motors are controlled via Arduino serial, NOT GPIO.
+    # The old GPIO_PIN_VIBRATOR is retained for backward compatibility
+    # but is NOT used in the active vibration control path.
     GPIO_PIN_HEATER: int = field(
-        default_factory=lambda: _env_int("GPIO_PIN_HEATER", 27)
+        default_factory=lambda: _env_int("GPIO_PIN_HEATER", 12)
     )
     GPIO_PIN_FAN: int = field(
-        default_factory=lambda: _env_int("GPIO_PIN_FAN", 22)
+        default_factory=lambda: _env_int("GPIO_PIN_FAN", 17)
+    )
+    GPIO_PIN_HUMIDIFIER: int = field(
+        default_factory=lambda: _env_int("GPIO_PIN_HUMIDIFIER", 27)
     )
     GPIO_PIN_BUZZER: int = field(
         default_factory=lambda: _env_int("GPIO_PIN_BUZZER", 23)
+    )
+
+    # ------------------------------------------------------------------
+    # Prediction Scheduling Intervals
+    # ------------------------------------------------------------------
+    # How often the system loop runs apnea prediction (seconds).
+    APNEA_PREDICTION_INTERVAL_SEC: int = field(
+        default_factory=lambda: _env_int("APNEA_PREDICTION_INTERVAL_SEC", 60)
+    )
+    # How often the system loop runs sepsis prediction (seconds).
+    SEPSIS_PREDICTION_INTERVAL_SEC: int = field(
+        default_factory=lambda: _env_int("SEPSIS_PREDICTION_INTERVAL_SEC", 300)
     )
 
     # ------------------------------------------------------------------
@@ -261,11 +335,20 @@ class NeoGuardConfig:
                 f"must be < HUMIDITY_HIGH_THRESHOLD ({self.HUMIDITY_HIGH_THRESHOLD})."
             )
 
+        if self.HUMIDIFIER_ON_BELOW_PCT >= self.HUMIDIFIER_OFF_ABOVE_PCT:
+            warnings.append(
+                f"HUMIDIFIER_ON_BELOW_PCT ({self.HUMIDIFIER_ON_BELOW_PCT}) "
+                f"must be < HUMIDIFIER_OFF_ABOVE_PCT ({self.HUMIDIFIER_OFF_ABOVE_PCT}) for hysteresis."
+            )
+
         if self.VIBRATION_ON_SEC <= 0 or self.VIBRATION_OFF_SEC <= 0:
             warnings.append("VIBRATION_ON_SEC and VIBRATION_OFF_SEC must be > 0.")
 
         if self.PREVENTION_SESSION_DURATION_SEC <= 0:
             warnings.append("PREVENTION_SESSION_DURATION_SEC must be > 0.")
+
+        if self.RESCUE_VIBRATION_DURATION_SEC <= 0:
+            warnings.append("RESCUE_VIBRATION_DURATION_SEC must be > 0.")
 
         return warnings
 

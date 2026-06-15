@@ -95,9 +95,9 @@ class TestNeoGuardConfigDefaults:
     def test_gpio_pin_defaults(self):
         from backend.neoguard_config import NeoGuardConfig
         cfg = NeoGuardConfig()
-        assert cfg.GPIO_PIN_VIBRATOR == 17
-        assert cfg.GPIO_PIN_HEATER == 27
-        assert cfg.GPIO_PIN_FAN == 22
+        assert cfg.GPIO_PIN_HEATER == 12
+        assert cfg.GPIO_PIN_FAN == 17
+        assert cfg.GPIO_PIN_HUMIDIFIER == 27
         assert cfg.GPIO_PIN_BUZZER == 23
 
 

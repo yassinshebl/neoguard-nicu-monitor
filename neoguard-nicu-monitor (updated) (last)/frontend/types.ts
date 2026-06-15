@@ -25,8 +25,11 @@ export interface IncubatorEnvironment {
 export interface PreventionStatus {
   prevention_state: string;
   vibration_active: boolean;
-  session_remaining_sec: number;
+  svs_active: boolean;
+  rescue_active: boolean;
+  svs_remaining_sec: number;
   cooldown_remaining_sec: number;
+  rescue_remaining_sec: number;
   trigger_risk_level: string | null;
   trigger_probability: number | null;
 }
@@ -47,13 +50,44 @@ export interface HumidityStatus {
   humidity_pct: number | null;
   humidity_status: string;
   alarm_active: boolean;
+  humidifier_active: boolean;
   recommended_action: string;
+}
+
+export interface ApneaDetectionStatus {
+  detection_class: string;
+  severity: string;
+  confirmed_apnea: boolean;
+  critical_event: boolean;
+  reasons: string[];
+  recommended_action: string;
+  key_values: {
+    max_pause_sec: number;
+    min_hr: number | null;
+    min_spo2: number | null;
+    [key: string]: any;
+  };
+  live_pause_sec?: number;
+  window_max_pause_sec?: number;
+}
+
+export interface ActuatorState {
+  vibrators: boolean;
+  heater: boolean;
+  fan: boolean;
+  buzzer: boolean;
+  humidifier: boolean;
+  svs_active: boolean;
+  rescue_active: boolean;
+  last_change_time: string | null;
 }
 
 export interface SystemStatus {
   prevention: PreventionStatus;
   thermal: ThermalStatus;
   humidity: HumidityStatus;
+  detection?: ApneaDetectionStatus;
+  actuators?: ActuatorState;
 }
 
 export interface Baby {

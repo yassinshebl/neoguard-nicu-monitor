@@ -133,6 +133,7 @@ def test_prevention_acknowledge(mock_log_state, mock_log_route):
     """Verify that acknowledging prevention alarm logs the event and updates the state machine."""
     # Force state machine into emergency stopped
     prevention_manager.on_confirmed_apnea()
+    prevention_manager.on_rescue_recheck(False)
     assert prevention_manager.state == "EMERGENCY_STOPPED"
 
     resp = client.post("/api/prevention/acknowledge")

@@ -30,6 +30,18 @@ class ThermalController:
         self._fan_state: bool = False
         self._last_heater_off_time: Optional[float] = None
 
+        self._latest_status = {
+            "temperature_c": None,
+            "temperature_status": "Normal",
+            "heater_active": False,
+            "fan_active": False,
+            "post_run_active": False,
+            "post_run_remaining_sec": 0.0,
+            "alarm_active": False,
+            "buzzer_active": False,
+            "recommended_action": "Thermal controller initializing...",
+        }
+
         # Guarantee safe startup: heater and fan are OFF
         self._driver.set_heater(False)
         self._driver.set_fan(False)
@@ -111,7 +123,7 @@ class ThermalController:
         # 4. Control buzzer based on alarm status
         self._driver.set_buzzer(alarm_active)
 
-        return {
+        self._latest_status = {
             "temperature_c": temperature,
             "temperature_status": temperature_status,
             "heater_active": self._heater_state,
@@ -122,6 +134,7 @@ class ThermalController:
             "buzzer_active": alarm_active,
             "recommended_action": rec_action,
         }
+        return self._latest_status
 
     def get_status(self) -> Dict[str, Any]:
         """Return the current status snapshot."""
@@ -136,9 +149,11 @@ class ThermalController:
                 post_run_active = True
                 post_run_remaining = limit - elapsed
 
-        return {
+        status = dict(self._latest_status)
+        status.update({
             "heater_active": self._heater_state,
             "fan_active": self._fan_state,
             "post_run_active": post_run_active,
             "post_run_remaining_sec": round(post_run_remaining, 1),
-        }
+        })
+        return status

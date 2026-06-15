@@ -19,9 +19,10 @@ from backend.routes import (
     prevention,
     events,
     simulation,
+    apnea_detection,
 )
 from backend.control.system_loop import run_system_control_loop
-from backend.control.system_state import driver
+from backend.control.system_state import driver, arduino_client
 
 
 @asynccontextmanager
@@ -36,6 +37,7 @@ async def lifespan(app: FastAPI):
     except asyncio.CancelledError:
         pass
     driver.shutdown()
+    arduino_client.shutdown()
 
 
 app = FastAPI(
@@ -64,3 +66,4 @@ app.include_router(system_status.router)
 app.include_router(prevention.router)
 app.include_router(events.router)
 app.include_router(simulation.router)
+app.include_router(apnea_detection.router)

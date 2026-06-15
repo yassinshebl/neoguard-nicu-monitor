@@ -33,6 +33,9 @@ class ActuatorState:
     heater: bool = False
     fan: bool = False
     buzzer: bool = False
+    humidifier: bool = False
+    svs_active: bool = False
+    rescue_active: bool = False
     last_change_time: Optional[str] = None
 
     def to_dict(self) -> dict:
@@ -41,6 +44,9 @@ class ActuatorState:
             "heater": self.heater,
             "fan": self.fan,
             "buzzer": self.buzzer,
+            "humidifier": self.humidifier,
+            "svs_active": self.svs_active,
+            "rescue_active": self.rescue_active,
             "last_change_time": self.last_change_time,
         }
 
@@ -78,6 +84,11 @@ class ActuatorDriver(ABC):
         ...
 
     @abstractmethod
+    def set_humidifier(self, enabled: bool) -> None:
+        """Enable or disable the humidifier relay."""
+        ...
+
+    @abstractmethod
     def all_off(self) -> None:
         """Turn ALL actuators OFF immediately. Used for safe shutdown."""
         ...
@@ -110,6 +121,7 @@ class SimulationActuatorDriver(ActuatorDriver):
         self._heater = False
         self._fan = False
         self._buzzer = False
+        self._humidifier = False
         self._last_change_time: Optional[str] = None
         self._change_log: list[dict] = []
 
@@ -149,11 +161,17 @@ class SimulationActuatorDriver(ActuatorDriver):
             self._buzzer = enabled
             self._record_change("buzzer", enabled)
 
+    def set_humidifier(self, enabled: bool) -> None:
+        if enabled != self._humidifier:
+            self._humidifier = enabled
+            self._record_change("humidifier", enabled)
+
     def all_off(self) -> None:
         self.set_vibrators(False)
         self.set_heater(False)
         self.set_fan(False)
         self.set_buzzer(False)
+        self.set_humidifier(False)
 
     def get_state(self) -> ActuatorState:
         return ActuatorState(
@@ -161,6 +179,7 @@ class SimulationActuatorDriver(ActuatorDriver):
             heater=self._heater,
             fan=self._fan,
             buzzer=self._buzzer,
+            humidifier=self._humidifier,
             last_change_time=self._last_change_time,
         )
 
@@ -211,6 +230,7 @@ class RaspberryPiGPIOActuatorDriver(ActuatorDriver):
         self._heater = False
         self._fan = False
         self._buzzer = False
+        self._humidifier = False
         self._last_change_time: Optional[str] = None
         self._gpio = None
 
@@ -221,10 +241,12 @@ class RaspberryPiGPIOActuatorDriver(ActuatorDriver):
             GPIO.setwarnings(False)
 
             # Setup all pins as output
+            # NOTE: Vibration motors are now controlled via Arduino serial,
+            # NOT GPIO. Only heater, fan, humidifier, and buzzer use GPIO.
             pins = [
-                config.GPIO_PIN_VIBRATOR,
                 config.GPIO_PIN_HEATER,
                 config.GPIO_PIN_FAN,
+                config.GPIO_PIN_HUMIDIFIER,
                 config.GPIO_PIN_BUZZER,
             ]
             for pin in pins:
@@ -232,9 +254,9 @@ class RaspberryPiGPIOActuatorDriver(ActuatorDriver):
 
             logger.info(
                 f"[GPIO-ACTUATOR] Initialised GPIO pins: "
-                f"VIB={config.GPIO_PIN_VIBRATOR}, "
                 f"HEAT={config.GPIO_PIN_HEATER}, "
                 f"FAN={config.GPIO_PIN_FAN}, "
+                f"HUM={config.GPIO_PIN_HUMIDIFIER}, "
                 f"BUZZ={config.GPIO_PIN_BUZZER} "
                 f"— all OFF"
             )
@@ -270,7 +292,7 @@ class RaspberryPiGPIOActuatorDriver(ActuatorDriver):
     def set_vibrators(self, enabled: bool) -> None:
         if enabled != self._vibrators:
             self._vibrators = enabled
-            self._set_pin(self._config.GPIO_PIN_VIBRATOR, enabled)
+            # Vibration is controlled via Arduino serial interface, not GPIO.
             self._record_change("vibrators", enabled)
 
     def set_heater(self, enabled: bool) -> None:
@@ -291,11 +313,18 @@ class RaspberryPiGPIOActuatorDriver(ActuatorDriver):
             self._set_pin(self._config.GPIO_PIN_BUZZER, enabled)
             self._record_change("buzzer", enabled)
 
+    def set_humidifier(self, enabled: bool) -> None:
+        if enabled != self._humidifier:
+            self._humidifier = enabled
+            self._set_pin(self._config.GPIO_PIN_HUMIDIFIER, enabled)
+            self._record_change("humidifier", enabled)
+
     def all_off(self) -> None:
         self.set_vibrators(False)
         self.set_heater(False)
         self.set_fan(False)
         self.set_buzzer(False)
+        self.set_humidifier(False)
 
     def get_state(self) -> ActuatorState:
         return ActuatorState(
@@ -303,6 +332,7 @@ class RaspberryPiGPIOActuatorDriver(ActuatorDriver):
             heater=self._heater,
             fan=self._fan,
             buzzer=self._buzzer,
+            humidifier=self._humidifier,
             last_change_time=self._last_change_time,
         )
 

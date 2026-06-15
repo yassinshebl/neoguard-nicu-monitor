@@ -78,7 +78,7 @@ const Dashboard: React.FC<DashboardProps> = ({ babies, alerts, onSelectBaby }) =
               </div>
               <div className="flex flex-col items-end gap-1.5">
                 <StatusBadge status={baby.status} />
-                {baby.systemStatus?.prevention && (
+                {baby.systemStatus?.prevention?.prevention_state && (
                   <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
                     baby.systemStatus.prevention.prevention_state === 'PREVENTION_ACTIVE' ? 'bg-amber-100 text-amber-800 ring-1 ring-amber-200 animate-pulse' :
                     baby.systemStatus.prevention.prevention_state === 'EMERGENCY_STOPPED' ? 'bg-rose-100 text-rose-800 ring-1 ring-rose-200 font-black' :

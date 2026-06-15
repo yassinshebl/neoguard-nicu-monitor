@@ -1,141 +1,186 @@
-# NeoGuard Integration Audit & Architecture Freeze
+# NeoGuard Integration Audit & Architecture Reference
 
-Documenting the current system architecture, directories, InfluxDB schema, model parameters, and frontend interfaces prior to making integration edits.
+This document records the system architecture, InfluxDB measurements, ML model specifications, API contracts, and frontend interfaces.
 
 ---
 
-## 1. Directory Structures Found
+## 1. Project Directory Structure
 
 ```text
-software/
-├── neoguard-nicu-monitor (updated) (last)/
-│   ├── api_server.py                # Old Flask API server (to remain untouched)
-│   ├── sensor_writer_influx.py      # Pi script writing 'sensor_data' & 'incubator' to InfluxDB
-│   ├── read_sensors_backend_format.py
-│   ├── data_writer.py               # Local simulator writing 'physiological_vitals' and 'incubator_environment'
-│   ├── App.tsx                      # Main dashboard React app
-│   ├── components/                  # Dashboard, PatientDetail, Login, VitalCard React components
-│   ├── services/
-│   │   └── api.ts                   # Frontend API integration service
-│   └── package.json                 # Node metadata and dependencies
-│
-└── Apnea Codes/
-    ├── APNEA/
-    │   ├── real_time_apnea_predictor.py
-    │   └── best_model2_complete_case.pkl    # Trained model binary for Apnea Risk classification
-    │
-    └── SEPSIS/
-        ├── real_time_sepsis_risk_predictor.py
-        └── best_sepsis_risk_regressor.pkl   # Trained model binary for Sepsis Risk regression
+neoguard-nicu-monitor/
+├── backend/
+│   ├── main.py                          # FastAPI entrypoint with lifespan control loop
+│   ├── config.py                        # InfluxDB connection settings (from .env)
+│   ├── neoguard_config.py               # Central configuration singleton (all thresholds)
+│   ├── actuators/
+│   │   ├── driver.py                    # HAL: SimulationDriver / RaspberryPiGPIODriver
+│   │   └── arduino_vibration_client.py  # Serial USB wrapper for Arduino vibration motors
+│   ├── control/
+│   │   ├── system_loop.py               # Background control loop (3s tick interval)
+│   │   ├── system_state.py              # Module-level singleton instances
+│   │   ├── apnea_prevention.py          # SVS + Rescue vibration state machine
+│   │   ├── breathing_monitor.py         # Rolling-window respiration monitor
+│   │   ├── thermal_controller.py        # Heater/fan hysteresis controller
+│   │   ├── humidity_monitor.py          # Humidifier hysteresis controller
+│   │   └── sepsis_advisory.py           # Sepsis risk classification evaluator
+│   ├── ml/
+│   │   ├── apnea_detection_service.py   # Rule-based live apnea detection v3
+│   │   ├── apnea_service.py             # ML apnea prediction (Random Forest)
+│   │   ├── sepsis_service.py            # ML sepsis prediction (Ridge Regression)
+│   │   ├── feature_extraction.py        # Time-series feature engineering
+│   │   └── model_loader.py             # Pickle model loader
+│   ├── db/
+│   │   ├── influx_client.py             # InfluxDB query/write client
+│   │   └── event_logger.py              # System event write + query
+│   ├── routes/                          # FastAPI REST API endpoints
+│   └── tests/                           # 165 automated tests (pytest)
+├── frontend/                            # React + Vite + TypeScript dashboard
+├── sensor_writer_influx.py              # Pi sensor → InfluxDB telemetry stream
+├── data_writer.py                       # PC-side data simulator
+└── arduino/vibration_controller/
+    └── vibration_controller.ino          # Arduino DRV2605L motor firmware
 ```
 
 ---
 
-## 2. InfluxDB Measurement Audit
+## 2. InfluxDB Measurement Schema
 
-Two distinct sets of measurements are currently present in the codebase:
+### Physiological Data Measurements
 
-### Simulated / Test Data Measurements (from `data_writer.py` / `db_init_jana.py`):
-1. **`physiological_vitals`**
-   - Tags: `patient_id` (e.g. `baby_01`), `incubator_id` (e.g. `incubator_01`)
-   - Fields: `heart_rate` (int), `spo2` (int), `respiration_rate` (int), `skin_temp` (float)
-2. **`incubator_environment`**
-   - Tags: `incubator_id`
-   - Fields: `air_temp` (float), `humidity` (float)
+| Measurement | Source | Tags | Fields |
+|:------------|:-------|:-----|:-------|
+| `physiological_vitals` | `data_writer.py` (simulator) | `patient_id`, `incubator_id` | `heart_rate`, `spo2`, `respiration_rate`, `skin_temp` |
+| `sensor_data` | `sensor_writer_influx.py` (Pi hardware) | `sensor_id`, `patient_id` | `sensor_type`, `reading`, `unit`, `sensor_state` |
+| `incubator_environment` | `data_writer.py` (simulator) | `incubator_id` | `air_temp`, `humidity` |
+| `incubator` | `sensor_writer_influx.py` (Pi hardware) | `incubator_id` | `temperature`, `humidity`, `status`, `patient_id` |
 
-### Physical Pi Sensor Measurements (from `sensor_writer_influx.py`):
-1. **`sensor_data`**
-   - Tags: `sensor_id`, `patient_id` (e.g. `baby_001`)
-   - Fields: `sensor_type` ("Heart Rate", "SpO2", "Temperature"), `reading` (float), `unit` ("bpm", "%", "°C"), `sensor_state` ("Active", "Stabilizing", "Error")
-2. **`incubator`**
-   - Tags: `incubator_id` (e.g. `inc_A`)
-   - Fields: `temperature` (float), `humidity` (float), `status` ("Active"), `patient_id`, `user_id`
+### ML Prediction Measurements
 
-### System Controls Event Logging:
-1. **`system_events`**
-   - Tags: `patient_id` (e.g. `baby_01`), `event_type` (e.g. `VIBRATOR_ON`, `HEATER_OFF`), `severity` (`Normal`, `Warning`, `High`, `Critical`)
-   - Fields: `message` (string), `details_json` (stringified JSON dict containing triggers/parameters)
+| Measurement | Tags | Fields |
+|:------------|:-----|:-------|
+| `apnea_predictions` | `patient_id`, `model_name`, `model_version` | `prediction`, `probability`, `status`, `threshold_used`, `feature_quality_json` |
+| `sepsis_predictions` | `patient_id`, `model_name`, `model_version` | `score`, `percentage`, `risk_level`, `recommendation`, `contributors_json`, `feature_quality_json` |
 
-### Integration Boundaries & Normalization Schema:
-To be robust against *both* inputs, the backend InfluxDB read layer (`backend/db/influx_client.py`) will automatically support and query **both** schemas. It will output a unified, normalized JSON dictionary for the frontend and feature engineering pipelines:
+### Detection & Control Measurements
+
+| Measurement | Tags | Fields |
+|:------------|:-----|:-------|
+| `apnea_detection_events` | `patient_id`, `detection_class`, `severity` | `confirmed_apnea`, `critical_event`, `rescue_action_requested`, `is_actionable`, `max_pause_sec`, `min_hr`, `min_spo2`, `reasons_json`, `recommended_action` |
+| `system_events` | `patient_id`, `event_type`, `severity` | `message`, `details_json` |
+
+### Data Normalization
+
+The backend InfluxDB client (`influx_client.py`) queries both simulator and Pi hardware measurement schemas and outputs a unified dictionary. Sensor values that are unavailable are returned as `None` (not hardcoded defaults):
+
 ```json
 {
   "patient_id": "baby_01",
-  "timestamp": "2026-05-24T...",
+  "timestamp": "2026-06-14T...",
   "heart_rate": 142.0,
   "spo2": 97.0,
   "respiration_rate": 45.0,
   "skin_temp": 36.8,
-  "air_temp": 34.0,
-  "humidity": 60.0
+  "air_temp": null,
+  "humidity": null
 }
 ```
 
 ---
 
-## 3. ML Model Feature Constraints
+## 3. ML Model Specifications
 
-### 3.1. Apnea Model (`best_model2_complete_case.pkl`)
-- **Required Time Window**: 7.5 minutes (~90 samples at 5s write interval).
-- **Consumed Features**: Engineered window statistics (mean, std, min, max) of `heart_rate`, `respiration_rate`, `spo2`, `rri` (HRV), `ibi` (breathing peaks), Bradycardia counts/durations, and breathing pause occurrences.
-- **Formulas/Approximations**:
-  - `mean_rri = 60000 / mean_hr`
-  - `mean_ibi = 60 / mean_rr`
-- **Output**: Binary classification (`pre_apnea` vs `inter_apnea`), probability, risk level (`Low`, `Medium`, `High`), and suggested action guidelines.
+### 3.1 Apnea Model (`best_model2_complete_case.pkl`)
 
-### 3.2. Sepsis Model (`best_sepsis_risk_regressor.pkl`)
-- **Required Time Window**: 360 minutes (6 hours).
-- **Consumed Features**: Shared physiological window statistics, along with sepsis-specific rolling burdens over 6 hours (`apnea_event_count_6h`, `brady_burden_6h`, `desat_burden_6h`, `hrv_baseline`).
-- **Output**: Continuous score (0.0 to 1.0), risk percentage (0% to 100%), clinical risk category (`Low`, `Moderate`, `High`, `Critical`), clinical recommendation text, and list of threshold violation contributors.
+| Property | Value |
+|:---------|:------|
+| **Algorithm** | Random Forest Classifier |
+| **Required Window** | 7.5 minutes (~90 samples at 5s interval) |
+| **Run Frequency** | Every 60 seconds (configurable) |
+| **Input Features** | Window statistics (mean, std, min, max) of HR, RR, SpO₂, RRI, IBI, bradycardia counts, breathing pauses |
+| **Output** | Binary classification (`pre_apnea` / `inter_apnea`), probability, risk level |
+| **Risk Thresholds** | `≥0.70` = High, `≥0.30` = Medium, `<0.30` = Low |
+| **Action** | Medium/High → triggers SVS prevention vibration |
 
----
+### 3.2 Sepsis Model (`best_sepsis_risk_regressor.pkl`)
 
-## 4. Frontend Integration Boundary
+| Property | Value |
+|:---------|:------|
+| **Algorithm** | Ridge Regression |
+| **Required Window** | 360 minutes (6 hours) |
+| **Run Frequency** | Every 300 seconds (configurable) |
+| **Input Features** | Shared physiological stats + sepsis-specific 6h burdens |
+| **Output** | Continuous score (0–1), percentage (0–100%), risk level, clinical recommendation |
+| **Risk Thresholds** | `≥80%` = Critical, `≥60%` = High, `≥30%` = Moderate, `<30%` = Low |
+| **Action** | Advisory only — no physical actuator |
 
-- **Compatibility Endpoint**: `GET /api/patients` must retain its current schema to prevent dashboard UI breaks:
-  ```json
-  [
-    {
-      "id": "baby_01",
-      "name": "Baby 01",
-      "heartRate": 145,
-      "spO2": 96,
-      ...
-      "ml": {
-        "apnea": {
-          "prediction": "inter_apnea",
-          "probability": 0.12,
-          "status": "Low Risk"
-        },
-        "sepsis": {
-          "score": 0.18,
-          "percentage": 18.0,
-          "risk_level": "Low"
-        }
-      }
-    }
-  ]
-  ```
-- **New Actions & Interfaces Added**:
-  1. **New API Control Endpoints**:
-     - `GET /api/system/status`: Exposes consolidated statuses of the state machine, thermal hysteresis loop, and humidity monitor.
-     - `POST /api/prevention/enable`: Enables the automated vibration prevention system.
-     - `POST /api/prevention/disable`: Manually disables/forces override of the prevention loop.
-     - `POST /api/prevention/acknowledge`: Resets the system state from `EMERGENCY_STOPPED` back to `IDLE` after caregiver review.
-     - `GET /api/events`: Retreives historical transition events from InfluxDB.
-     - `POST /api/simulation/trigger-apnea` / `trigger-sepsis` / `trigger-temp` / `trigger-humidity` / `reset`: Active simulation endpoints used to feed overrides into the running loop.
-  2. **Subcomponents in `PatientDetail.tsx`**:
-     - `ConfirmedApneaBanner`: Warning card for `EMERGENCY_STOPPED` state with acknowledgment triggers.
-     - `PreventionPanel`: Live countdown timers and manual control overrides.
-     - `ThermalPanel`: Hysteresis controller status for Heater/Fan outputs and post-run cooldown cycles.
-     - `EventLog`: Table to search/filter system state logs.
-     - `SimulationPanel`: Controls to inject test vitals/env parameters.
+### 3.3 Apnea Detection Rules Engine (v3)
+
+| Property | Value |
+|:---------|:------|
+| **Algorithm** | Stateless threshold rules (5 priority levels) |
+| **Run Frequency** | Every system loop tick (3 seconds) |
+| **Input** | Live pause duration, HR, SpO₂, RR statistics |
+| **Output** | `detection_class`, `rescue_action_requested`, `is_actionable`, `data_quality`, clinical reasons |
+| **Priority** | 1: `critical_event` → 2: `apnea_event` → 3: `warning_pause` → 4: `cardiorespiratory_warning` → 5: `no_apnea` |
+| **Action** | `critical_event`/`apnea_event` → triggers rescue vibration |
 
 ---
 
-## 5. Development Toolchain Verification
+## 4. REST API Contract
 
-- **Python Environment**: Python 3.12.7 (Conda environment `jana`)
-- **Node.js Environment**: Node v24.16.0, npm v11.13.0
-- **Database Status**: Local InfluxDB instance at `http://localhost:8086/health` is fully reachable, healthy, and operational.
-- **Verification Result**: 121/121 backend unit tests passing; frontend builds successfully under Vite.
+### Read-Only Endpoints (GET)
+
+All GET endpoints are strictly read-only — they **never** trigger actuator state changes.
+
+| Endpoint | Description |
+|:---------|:------------|
+| `GET /api/patients` | Patient list with vitals, history, ML predictions, and system status |
+| `GET /api/system/status` | Consolidated status of all subsystems |
+| `GET /api/patients/{id}/apnea-detection/status` | Latest detection result |
+| `GET /api/patients/{id}/predictions/latest` | Latest stored ML predictions |
+| `GET /api/health` | Backend health check |
+| `GET /api/events` | Historical system events from InfluxDB |
+
+### Action Endpoints (POST)
+
+| Endpoint | Description |
+|:---------|:------------|
+| `POST /api/patients/{id}/predictions/run` | Trigger new ML prediction run |
+| `POST /api/patients/{id}/apnea-detection/live` | Process a live sensor sample |
+| `POST /api/prevention/enable` | Enable prevention system |
+| `POST /api/prevention/disable` | Disable prevention system |
+| `POST /api/prevention/acknowledge` | Acknowledge emergency stop |
+| `POST /api/simulation/trigger-apnea` | Simulate apnea (dev only) |
+| `POST /api/simulation/trigger-sepsis` | Simulate sepsis score (dev only) |
+| `POST /api/simulation/trigger-temp` | Simulate temperature (dev only) |
+| `POST /api/simulation/trigger-humidity` | Simulate humidity (dev only) |
+| `POST /api/simulation/reset` | Reset all simulation overrides |
+
+---
+
+## 5. Frontend Dashboard Components
+
+| Component | Purpose |
+|:----------|:--------|
+| `Dashboard.tsx` | Patient list overview with alarm status badges |
+| `PatientDetail.tsx` | Full patient detail page — hosts all sub-panels |
+| `DetectionPanel.tsx` | Live rule-based apnea detection classification and severity |
+| `PreventionPanel.tsx` | SVS/Rescue vibration state, timers, and manual controls |
+| `HumidityPanel.tsx` | Humidity readings and humidifier relay status |
+| `ThermalPanel` | Heater/fan hysteresis status in PatientDetail |
+| `EventLog` | Searchable table of historical system events |
+| `SimulationPanel` | Developer controls for injecting test overrides |
+
+---
+
+## 6. Verification Status
+
+| Category | Count | Status |
+|:---------|:-----:|:------:|
+| Backend unit tests | 165 | ✅ All passed |
+| Frontend TypeScript build | — | ✅ No errors |
+| GET endpoint read-only compliance | — | ✅ Verified |
+| No fake default sensor values | — | ✅ Returns null |
+| Detection → Rescue vibration link | — | ✅ Connected |
+| Detection events → InfluxDB | — | ✅ Persisted |
+| ML predictions run on schedule | — | ✅ Direct inference |

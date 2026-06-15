@@ -1,5 +1,6 @@
 import os
 import time
+import threading
 from datetime import datetime, timezone
 
 from dotenv import load_dotenv
@@ -7,6 +8,11 @@ from influxdb_client import InfluxDBClient, Point
 from influxdb_client.client.write_api import SYNCHRONOUS
 
 import numpy as np
+
+try:
+    import requests
+except ImportError:
+    requests = None
 
 from read_sensors_backend_format import (
     setup_sht31,
@@ -24,6 +30,30 @@ INFLUX_TOKEN = os.getenv("INFLUX_TOKEN")
 INFLUX_ORG = os.getenv("INFLUX_ORG", "incubator")
 INFLUX_BUCKET = os.getenv("INFLUX_BUCKET", "neonatal_icu_db")
 PATIENT_ID = os.getenv("PATIENT_ID", "baby_001")
+NEOGUARD_API_URL = os.getenv("NEOGUARD_API_URL", "http://localhost:8000")
+
+
+def _post_live_detection(hr, spo2, pause_sec=0.0):
+    """Post live sensor readings to the local apnea detection endpoint (non-blocking)."""
+    if requests is None:
+        return
+    try:
+        url = f"{NEOGUARD_API_URL}/api/patients/{PATIENT_ID}/apnea-detection/live"
+        payload = {
+            "time_since_last_breath_sec": pause_sec,
+            "max_pause_sec": pause_sec,
+            "heart_rate": hr,
+            "spo2": spo2,
+        }
+        resp = requests.post(url, json=payload, timeout=2.0)
+        if resp.status_code == 200:
+            data = resp.json()
+            det_class = data.get("detection_class", "unknown")
+            if det_class != "no_apnea":
+                print(f"  ⚠ Detection: {det_class} — {data.get('severity', '')}")
+    except Exception as e:
+        # Never let detection failure block sensor writes
+        print(f"  [DETECT] API unreachable: {e}")
 
 
 def write_sensor_data(write_api, sensor_id, sensor_type, reading, unit, sensor_state):
@@ -241,6 +271,13 @@ def main():
             print(f"Humidity    : {humidity:.2f}%")
             print(f"Sample rate : {actual_sample_rate:.1f} Hz")
             print("Written to InfluxDB.")
+
+            # Fire-and-forget live detection post
+            threading.Thread(
+                target=_post_live_detection,
+                args=(heart_rate, spo2, 0.0),
+                daemon=True,
+            ).start()
 
             time.sleep(3)
 

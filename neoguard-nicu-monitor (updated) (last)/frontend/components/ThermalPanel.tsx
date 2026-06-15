@@ -7,7 +7,7 @@ interface ThermalPanelProps {
 }
 
 const ThermalPanel: React.FC<ThermalPanelProps> = ({ status }) => {
-  if (!status) {
+  if (!status || !status.temperature_status) {
     return (
       <div className="bg-slate-900 text-white p-6 rounded-3xl shadow-xl space-y-6">
         <h3 className="font-bold flex items-center gap-2 text-cyan-400">

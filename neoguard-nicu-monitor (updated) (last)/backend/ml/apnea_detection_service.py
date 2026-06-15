@@ -1,0 +1,367 @@
+"""
+NeoGuard Apnea Detection Service — Rule-Based v3
+=================================================
+
+Implements the clinical threshold detection rules for real-time apnea
+event identification. This is SEPARATE from the ML-based apnea prediction
+service (apnea_service.py) which handles early warning via 7.5-min windows.
+
+Detection operates on 1-minute windows of live sensor data and classifies
+the infant's current state into 5 levels:
+
+    1. critical_event  — Life-threatening (pause ≥30s, HR <60, SpO₂ <80)
+    2. apnea_event     — Confirmed apnea (pause ≥20s, or ABH combo)
+    3. warning_pause   — Breathing pause ≥10s without apnea criteria
+    4. cardiorespiratory_warning — HR/SpO₂ abnormal without pause
+    5. no_apnea        — All readings within normal range
+
+IMPORTANT — PROTOTYPE ONLY
+---------------------------
+This is an MVP proof-of-concept. It does NOT provide a clinically confirmed
+diagnosis of neonatal apnea. All clinical decisions must be made by qualified
+medical personnel.
+"""
+
+import logging
+from datetime import datetime, timezone
+from typing import Optional, Dict, Any, List
+
+logger = logging.getLogger(__name__)
+
+
+# ------------------------------------------------------------------
+# Core Rule Engine
+# ------------------------------------------------------------------
+
+def apply_apnea_detection_rules(
+    max_pause_sec: float = 0.0,
+    min_hr: Optional[float] = None,
+    brady_min_hr: Optional[float] = None,
+    min_spo2: Optional[float] = None,
+    mean_rr: Optional[float] = None,
+    min_rr: Optional[float] = None,
+    max_rr: Optional[float] = None,
+    mean_hr: Optional[float] = None,
+    mean_spo2: Optional[float] = None,
+) -> Dict[str, Any]:
+    """
+    Apply the v3 rule-based clinical threshold detection logic.
+
+    This function is the stateless core of the detection system.
+    It takes aggregated feature values from a 1-minute window and
+    returns a classification result with full clinical context.
+
+    Args:
+        max_pause_sec: Longest breathing pause in the window (seconds).
+        min_hr: Minimum heart rate in the window (bpm). None if unavailable.
+        brady_min_hr: Minimum HR during bradycardia episodes. May be lower
+                      than min_hr. None if unavailable.
+        min_spo2: Minimum SpO₂ in the window (%). None if unavailable.
+        mean_rr: Mean respiratory rate. Contextual, not used in rules.
+        min_rr: Min respiratory rate. Contextual.
+        max_rr: Max respiratory rate. Contextual.
+        mean_hr: Mean heart rate. Contextual.
+        mean_spo2: Mean SpO₂. Contextual.
+
+    Returns:
+        Detection result dictionary matching the documented output format.
+    """
+    # Effective HR for bradycardia checks — use lowest available
+    effective_hr = None
+    if min_hr is not None and brady_min_hr is not None:
+        effective_hr = min(min_hr, brady_min_hr)
+    elif min_hr is not None:
+        effective_hr = min_hr
+    elif brady_min_hr is not None:
+        effective_hr = brady_min_hr
+
+    # --- Threshold flags ---
+    t_warning_pause = max_pause_sec >= 10
+    t_confirmed_apnea = max_pause_sec >= 20
+    t_critical_long_pause = max_pause_sec >= 30
+
+    t_bradycardia = effective_hr is not None and effective_hr < 100
+    t_moderate_bradycardia = effective_hr is not None and effective_hr < 80
+    t_severe_bradycardia = effective_hr is not None and effective_hr < 60
+
+    t_desaturation = min_spo2 is not None and min_spo2 < 88
+    t_high_desaturation = min_spo2 is not None and min_spo2 < 85
+    t_critical_desaturation = min_spo2 is not None and min_spo2 < 80
+
+    t_short_pause_abh = (
+        10 <= max_pause_sec < 20
+        and (t_bradycardia or t_desaturation)
+    )
+
+    # --- Classification (Step 1 → Step 5 priority) ---
+    reasons: List[str] = []
+    warning_type: List[str] = []
+
+    # Step 1: Critical event (highest priority)
+    is_critical = t_critical_long_pause or t_severe_bradycardia or t_critical_desaturation
+
+    if is_critical:
+        detection_class = "critical_event"
+        severity = "Critical"
+        recommended_action = "CRITICAL ALERT: Immediate clinical response required."
+        requires_recheck = True
+        recheck_recommended_after_sec = 10
+
+        if t_critical_long_pause:
+            reasons.append(
+                f"Critical long pause: pause {max_pause_sec:.0f} sec (>=30 sec)"
+            )
+        if t_severe_bradycardia:
+            reasons.append(
+                f"Critical bradycardia: HR {effective_hr:.0f} bpm (<60 bpm)"
+            )
+        if t_critical_desaturation:
+            reasons.append(
+                f"Critical desaturation: SpO₂ {min_spo2:.0f}% (<80%)"
+            )
+
+    # Step 2: Apnea event
+    elif t_confirmed_apnea or t_short_pause_abh:
+        detection_class = "apnea_event"
+        severity = "High"
+        recommended_action = "Trigger apnea alert/action and recheck after intervention."
+        requires_recheck = True
+        recheck_recommended_after_sec = 10
+
+        if t_confirmed_apnea:
+            reasons.append(
+                f"Confirmed apnea: breathing pause {max_pause_sec:.0f} sec (>=20 sec)"
+            )
+        elif t_short_pause_abh:
+            abh_triggers = []
+            if t_bradycardia:
+                abh_triggers.append(f"HR {effective_hr:.0f} bpm (<100 bpm)")
+            if t_desaturation:
+                abh_triggers.append(f"SpO₂ {min_spo2:.0f}% (<88%)")
+            reasons.append(
+                f"Short pause ABH detected: pause {max_pause_sec:.0f} sec "
+                f"with {' and '.join(abh_triggers)}"
+            )
+
+    # Step 3: Warning pause
+    elif t_warning_pause:
+        detection_class = "warning_pause"
+        severity = "Warning"
+        recommended_action = (
+            "Warning pause detected. Continue close monitoring and recheck breathing pattern."
+        )
+        requires_recheck = True
+        recheck_recommended_after_sec = 15
+        reasons.append(
+            f"Warning pause detected: pause {max_pause_sec:.0f} sec (>=10 sec)"
+        )
+
+    # Step 4: Cardiorespiratory warning
+    elif t_bradycardia or t_desaturation:
+        detection_class = "cardiorespiratory_warning"
+        severity = "Warning"
+        recommended_action = (
+            "Cardiorespiratory warning detected. Review HR/SpO₂ and continue close monitoring."
+        )
+        requires_recheck = True
+        recheck_recommended_after_sec = 15
+
+        if t_bradycardia:
+            warning_type.append("bradycardia")
+            reasons.append(f"Bradycardia warning: HR {effective_hr:.0f} bpm (<100 bpm)")
+        if t_desaturation:
+            warning_type.append("desaturation")
+            reasons.append(f"Desaturation warning: SpO₂ {min_spo2:.0f}% (<88%)")
+
+    # Step 5: No apnea
+    else:
+        detection_class = "no_apnea"
+        severity = "Normal"
+        recommended_action = "Continue routine monitoring."
+        requires_recheck = False
+        recheck_recommended_after_sec = None
+
+    # --- Build output ---
+    confirmed_apnea = is_critical or t_confirmed_apnea or t_short_pause_abh
+    rescue_action_requested = detection_class in ("critical_event", "apnea_event")
+    is_actionable = detection_class != "no_apnea"
+
+    return {
+        "detection_class": detection_class,
+        "severity": severity,
+        "warning_pause": t_warning_pause,
+        "confirmed_apnea": confirmed_apnea,
+        "critical_event": is_critical,
+        "rescue_action_requested": rescue_action_requested,
+        "is_actionable": is_actionable,
+        "cardiorespiratory_warning": detection_class == "cardiorespiratory_warning",
+        "warning_type": warning_type,
+        "reasons": reasons,
+        "thresholds_triggered": {
+            "warning_pause": t_warning_pause,
+            "confirmed_apnea": t_confirmed_apnea,
+            "short_pause_abh": t_short_pause_abh,
+            "bradycardia": t_bradycardia,
+            "moderate_bradycardia": t_moderate_bradycardia,
+            "severe_bradycardia": t_severe_bradycardia,
+            "desaturation": t_desaturation,
+            "high_desaturation": t_high_desaturation,
+            "critical_desaturation": t_critical_desaturation,
+            "critical_long_pause": t_critical_long_pause,
+        },
+        "key_values": {
+            "max_pause_sec": max_pause_sec,
+            "min_hr": effective_hr,
+            "brady_min_hr": brady_min_hr,
+            "min_spo2": min_spo2,
+            "mean_spo2": mean_spo2,
+            "mean_rr": mean_rr,
+            "min_rr": min_rr,
+            "max_rr": max_rr,
+        },
+        "recommended_action": recommended_action,
+        "requires_recheck": requires_recheck,
+        "recheck_recommended_after_sec": recheck_recommended_after_sec,
+        "escalation_rule": (
+            "If apnea persists after action/recheck, escalate to critical_event."
+        ),
+    }
+
+
+# ------------------------------------------------------------------
+# Live Detection (Camera + PPG)
+# ------------------------------------------------------------------
+
+def detect_apnea_live(
+    time_since_last_breath_sec: float = 0.0,
+    max_pause_sec: float = 0.0,
+    heart_rate: Optional[float] = None,
+    spo2: Optional[float] = None,
+    mean_rr: Optional[float] = None,
+    min_rr: Optional[float] = None,
+    max_rr: Optional[float] = None,
+) -> Dict[str, Any]:
+    """
+    Perform live apnea detection using the current sensor readings.
+
+    This function is called by the sensor writer or system loop every
+    time a new sample arrives. It uses the rule-based engine to classify
+    the infant's current breathing state.
+
+    The effective pause is max(time_since_last_breath_sec, max_pause_sec).
+
+    Args:
+        time_since_last_breath_sec: Growing real-time pause value from camera.
+        max_pause_sec: Longest completed pause in the rolling window.
+        heart_rate: Current HR from PPG (optional).
+        spo2: Current SpO₂ from PPG (optional).
+        mean_rr, min_rr, max_rr: Respiratory rate statistics (contextual).
+
+    Returns:
+        Detection result dictionary with classification and clinical context.
+    """
+    effective_pause = max(time_since_last_breath_sec, max_pause_sec)
+
+    result = apply_apnea_detection_rules(
+        max_pause_sec=effective_pause,
+        min_hr=heart_rate,
+        brady_min_hr=heart_rate,
+        min_spo2=spo2,
+        mean_rr=mean_rr,
+        min_rr=min_rr,
+        max_rr=max_rr,
+        mean_hr=heart_rate,
+        mean_spo2=spo2,
+    )
+
+    result["detection_method"] = "rule_based_live"
+    result["timestamp"] = datetime.now(timezone.utc).isoformat()
+    result["live_pause_sec"] = time_since_last_breath_sec
+    result["window_max_pause_sec"] = max_pause_sec
+    result["data_quality"] = {
+        "has_heart_rate": heart_rate is not None,
+        "has_spo2": spo2 is not None,
+        "has_respiration_rate": mean_rr is not None,
+        "pause_source": "live" if time_since_last_breath_sec > 0 else "window",
+    }
+
+    return result
+
+
+# ------------------------------------------------------------------
+# Historical Detection (InfluxDB Window Query)
+# ------------------------------------------------------------------
+
+def detect_apnea_from_window(
+    patient_id: str,
+    window_minutes: float = 1.0,
+) -> Dict[str, Any]:
+    """
+    Run apnea detection on historical InfluxDB data for a patient.
+
+    Queries the last `window_minutes` of sensor data, extracts the
+    relevant features, and applies the rule-based detection engine.
+
+    Args:
+        patient_id: The patient identifier.
+        window_minutes: Detection window duration in minutes (default 1.0).
+
+    Returns:
+        Detection result dictionary.
+    """
+    try:
+        from backend.db import influx_client
+        from backend.ml import feature_extraction
+
+        # Query sensor data from InfluxDB
+        points = influx_client.query_sensor_window(
+            patient_id, int(window_minutes)
+        )
+
+        if not points:
+            return {
+                "success": False,
+                "patient_id": patient_id,
+                "error": "No sensor data available for detection window.",
+                "detection_method": "rule_based_window",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+
+        # Extract features needed for detection
+        features = feature_extraction.extract_apnea_features(
+            points,
+            feature_cols=[
+                "max_pause_sec", "min_hr", "brady_min_hr", "min_spo2",
+                "mean_rr", "min_rr", "max_rr", "mean_hr", "mean_spo2",
+            ],
+        )
+
+        result = apply_apnea_detection_rules(
+            max_pause_sec=features.get("max_pause_sec", 0.0),
+            min_hr=features.get("min_hr"),
+            brady_min_hr=features.get("brady_min_hr"),
+            min_spo2=features.get("min_spo2"),
+            mean_rr=features.get("mean_rr"),
+            min_rr=features.get("min_rr"),
+            max_rr=features.get("max_rr"),
+            mean_hr=features.get("mean_hr"),
+            mean_spo2=features.get("mean_spo2"),
+        )
+
+        result["success"] = True
+        result["patient_id"] = patient_id
+        result["detection_method"] = "rule_based_window"
+        result["timestamp"] = datetime.now(timezone.utc).isoformat()
+        result["detection_window_minutes"] = window_minutes
+
+        return result
+
+    except Exception as e:
+        logger.error(f"[APNEA-DETECTION] Window detection error: {e}", exc_info=True)
+        return {
+            "success": False,
+            "patient_id": patient_id,
+            "error": f"Detection error: {str(e)}",
+            "detection_method": "rule_based_window",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }

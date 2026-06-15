@@ -95,9 +95,12 @@ def seed_scenario(scenario: str, minutes: int):
         
         points.extend([vitals_point, env_point])
         
-    # Write batch to InfluxDB
+    # Write batch to InfluxDB in chunks to avoid timeouts
     try:
-        write_api.write(bucket=config.INFLUX_BUCKET, org=config.INFLUX_ORG, record=points)
+        chunk_size = 500
+        for i in range(0, len(points), chunk_size):
+            chunk = points[i:i + chunk_size]
+            write_api.write(bucket=config.INFLUX_BUCKET, org=config.INFLUX_ORG, record=chunk)
         print(f"Successfully seeded {len(points)} points into bucket '{config.INFLUX_BUCKET}'!")
     except Exception as e:
         print(f"Failed to write to InfluxDB. Error: {e}")

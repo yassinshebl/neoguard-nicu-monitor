@@ -1,10 +1,17 @@
 """
-NeoGuard Background Control Loop
-================================
+NeoGuard Background Control Loop (v2)
+======================================
 
-Executes the central decision loop at a regular interval (3 seconds) to
-process incoming telemetry, compute alert statuses, toggle hardware drivers,
-and log event changes to InfluxDB.
+Executes the central decision loop at a regular interval (3 seconds) to:
+1. Read sensor telemetry (InfluxDB or simulation overrides).
+2. Feed live readings into the breathing monitor (rule-based detection).
+3. Feed detection results into the prevention/rescue state machine.
+4. Run hysteresis thermal control (heater + fan).
+5. Run humidity control (humidifier relay).
+6. Schedule ML prediction jobs on separate intervals:
+   - Apnea prediction: every 60s (configurable).
+   - Sepsis prediction: every 5m (configurable).
+7. Log actuator state changes and detection events to InfluxDB.
 """
 
 import asyncio
@@ -12,15 +19,18 @@ import time
 import logging
 from datetime import datetime, timezone
 from backend import config
+from backend.neoguard_config import cfg
 from backend.db import influx_client
-from backend.routes.predictions import get_latest_predictions
 from backend.db.event_logger import log_system_event
+from backend.ml.apnea_detection_service import detect_apnea_live
+from backend.ml import apnea_service, sepsis_service
+from backend.routes.predictions import store_prediction_in_influx
+from backend.routes.apnea_detection import update_latest_detection
 from backend.control.system_state import (
     prevention_manager,
     breathing_monitor,
     thermal_controller,
     humidity_monitor,
-    sepsis_advisory,
     sim_state,
 )
 
@@ -38,6 +48,11 @@ async def run_system_control_loop(interval_sec: float = 3.0):
     # Keep track of previous warning states to avoid event logger flooding
     prev_temp_status = None
     prev_humidity_status = None
+    prev_detection_class = None
+
+    # Prediction scheduling counters
+    last_apnea_prediction_time = 0.0
+    last_sepsis_prediction_time = 0.0
 
     while True:
         try:
@@ -88,31 +103,105 @@ async def run_system_control_loop(interval_sec: float = 3.0):
                 vibrator_is_on=vibrator_is_on,
             )
 
-            # 5. Handle Confirmed Apnea or ML Predictions in Prevention Manager
-            if breath_status["confirmed_apnea"]:
-                # Immediately cancel active prevention session and stop
-                if prevention_manager.state != "EMERGENCY_STOPPED":
+            # 4b. Run live apnea detection service (separate from breathing monitor)
+            detection_result = detect_apnea_live(
+                time_since_last_breath_sec=pause,
+                max_pause_sec=breath_status["key_values"].get("max_pause_sec", pause),
+                heart_rate=hr,
+                spo2=spo2,
+            )
+            detection_result["patient_id"] = patient_id
+            update_latest_detection(detection_result)
+
+            # Log detection class transitions
+            current_detection = detection_result.get("detection_class", "no_apnea")
+            if current_detection != prev_detection_class and current_detection != "no_apnea":
+                severity_map = {
+                    "warning_pause": "Warning",
+                    "cardiorespiratory_warning": "Warning",
+                    "apnea_event": "High",
+                    "critical_event": "Critical",
+                }
+                log_system_event(
+                    patient_id=patient_id,
+                    event_type=f"DETECTION_{current_detection.upper()}",
+                    severity=severity_map.get(current_detection, "Warning"),
+                    message=f"Apnea detection: {current_detection} — {', '.join(detection_result.get('reasons', []))}",
+                    details={
+                        "detection_class": current_detection,
+                        "key_values": detection_result.get("key_values", {}),
+                    },
+                )
+
+                # Fix 5: Store detection events in InfluxDB
+                try:
+                    influx_client.write_apnea_detection_event(patient_id, detection_result)
+                except Exception as e:
+                    logger.debug(f"[SYSTEM-LOOP] Detection event write skipped: {e}")
+
+            prev_detection_class = current_detection
+
+            # 5. Handle Rescue via Detection Service (Fix 4)
+            # Detection-driven rescue: use rescue_action_requested from detection service
+            if detection_result.get("rescue_action_requested", False):
+                if prevention_manager.state.value not in ("EMERGENCY_STOPPED", "RESCUE_ACTIVE"):
+                    prevention_manager.on_confirmed_apnea()
+            # Also respect breathing monitor for backward compatibility
+            elif breath_status["confirmed_apnea"]:
+                if prevention_manager.state.value not in ("EMERGENCY_STOPPED", "RESCUE_ACTIVE"):
                     prevention_manager.on_confirmed_apnea()
             else:
-                # If not in apnea/emergency, check predictions to trigger prevention
+                # If not in apnea/emergency, check predictions to trigger SVS
                 if sim_state.simulated_apnea and pause < 10.0:
                     # In simulation, trigger high risk immediately
-                    if prevention_manager.state == "IDLE":
+                    if prevention_manager.state.value == "IDLE":
                         prevention_manager.on_apnea_prediction(
                             risk_level="high", probability=0.85
                         )
                 else:
-                    # Normal prediction path
-                    preds = get_latest_predictions(patient_id)
-                    apnea_pred = preds.get("apnea")
-                    if apnea_pred and apnea_pred.get("success"):
-                        prevention_manager.on_apnea_prediction(
-                            risk_level=apnea_pred["status"],
-                            probability=apnea_pred["probability"],
-                        )
+                    # Fix 6: Scheduled prediction — ACTUALLY RUN ML inference
+                    if now - last_apnea_prediction_time >= cfg.APNEA_PREDICTION_INTERVAL_SEC:
+                        last_apnea_prediction_time = now
+                        try:
+                            apnea_pred = apnea_service.predict_apnea(
+                                patient_id, window_minutes=7.5
+                            )
+                            if apnea_pred and apnea_pred.get("success"):
+                                # Store in InfluxDB for dashboard/history
+                                store_prediction_in_influx(patient_id, apnea_pred, None)
+                                # Feed into prevention state machine
+                                prevention_manager.on_apnea_prediction(
+                                    risk_level=apnea_pred["status"],
+                                    probability=apnea_pred["probability"],
+                                )
+                                logger.info(
+                                    f"[SYSTEM-LOOP] Apnea prediction: "
+                                    f"{apnea_pred['status']} (prob={apnea_pred['probability']:.3f})"
+                                )
+                        except Exception as e:
+                            logger.debug(f"[SYSTEM-LOOP] Apnea prediction skipped: {e}")
 
             # Tick prevention state machine
             prevention_manager.tick()
+
+            # 5b. Fix 6: Scheduled sepsis prediction — ACTUALLY RUN ML inference
+            if now - last_sepsis_prediction_time >= cfg.SEPSIS_PREDICTION_INTERVAL_SEC:
+                last_sepsis_prediction_time = now
+                try:
+                    sepsis_pred = sepsis_service.predict_sepsis(
+                        patient_id, window_minutes=360.0
+                    )
+                    if sepsis_pred and sepsis_pred.get("success"):
+                        # Store in InfluxDB
+                        store_prediction_in_influx(patient_id, None, sepsis_pred)
+                        # Log the result (advisory is computed on-demand in GET endpoints)
+                        logger.info(
+                            f"[SYSTEM-LOOP] Sepsis prediction: "
+                            f"{sepsis_pred.get('risk_level', 'unknown')} "
+                            f"({sepsis_pred.get('physiological_deterioration_percentage', 0):.1f}%)"
+                        )
+                except Exception as e:
+                    logger.debug(f"[SYSTEM-LOOP] Sepsis prediction update skipped: {e}")
 
             # 6. Run Hysteresis Thermal Control
             thermal_status = thermal_controller.process_temperature(now, temp)
@@ -134,7 +223,7 @@ async def run_system_control_loop(interval_sec: float = 3.0):
                 )
                 prev_temp_status = temp_status
 
-            # 7. Run Humidity Monitor
+            # 7. Run Humidity Monitor with Humidifier Control
             humidity_status = humidity_monitor.process_humidity(humidity)
             hum_status = humidity_status["humidity_status"]
 
@@ -146,7 +235,10 @@ async def run_system_control_loop(interval_sec: float = 3.0):
                     event_type=f"HUMIDITY_{hum_status.upper().replace(' ', '_')}",
                     severity=severity,
                     message=f"Incubator humidity status changed to {hum_status} ({humidity:.1f}%).",
-                    details={"humidity_pct": humidity},
+                    details={
+                        "humidity_pct": humidity,
+                        "humidifier_active": humidity_status.get("humidifier_active", False),
+                    },
                 )
                 prev_humidity_status = hum_status
 

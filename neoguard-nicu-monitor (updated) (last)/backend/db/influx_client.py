@@ -223,8 +223,8 @@ def query_latest_incubator_values(patient_id: str) -> dict:
     '''
     
     result = {
-        "air_temp": 34.0, # Default stable temperature
-        "humidity": 60.0, # Default stable humidity
+        "air_temp": None,
+        "humidity": None,
     }
     
     try:
@@ -329,3 +329,57 @@ def get_data_quality(vitals: dict, window_points: list) -> dict:
         "has_skin_temp": vitals.get("skin_temp") is not None,
         "window_points": len(window_points)
     }
+
+
+def write_apnea_detection_event(patient_id: str, detection_result: dict) -> bool:
+    """
+    Persist an apnea detection event to InfluxDB.
+
+    Writes to measurement 'apnea_detection_events' with tags for
+    patient_id, detection_class, and severity, and fields for
+    key values, reasons, and action flags.
+
+    Args:
+        patient_id: The patient identifier.
+        detection_result: The detection result dict from apnea_detection_service.
+
+    Returns:
+        True if write succeeded, False otherwise.
+    """
+    try:
+        import json
+        from influxdb_client import Point
+        from influxdb_client.client.write_api import SYNCHRONOUS
+
+        client = get_influx_client()
+        write_api = client.write_api(write_options=SYNCHRONOUS)
+        now = datetime.now(timezone.utc)
+
+        key_values = detection_result.get("key_values", {})
+        reasons = detection_result.get("reasons", [])
+
+        point = (
+            Point("apnea_detection_events")
+            .tag("patient_id", patient_id)
+            .tag("detection_class", detection_result.get("detection_class", "unknown"))
+            .tag("severity", detection_result.get("severity", "Unknown"))
+            .field("confirmed_apnea", detection_result.get("confirmed_apnea", False))
+            .field("critical_event", detection_result.get("critical_event", False))
+            .field("rescue_action_requested", detection_result.get("rescue_action_requested", False))
+            .field("is_actionable", detection_result.get("is_actionable", False))
+            .field("max_pause_sec", float(key_values.get("max_pause_sec", 0.0)))
+            .field("min_hr", float(key_values["min_hr"]) if key_values.get("min_hr") is not None else -1.0)
+            .field("min_spo2", float(key_values["min_spo2"]) if key_values.get("min_spo2") is not None else -1.0)
+            .field("reasons_json", json.dumps(reasons))
+            .field("recommended_action", detection_result.get("recommended_action", ""))
+            .time(now)
+        )
+
+        write_api.write(bucket=config.INFLUX_BUCKET, org=config.INFLUX_ORG, record=point)
+        client.close()
+        logger.info(f"[INFLUX] Wrote apnea detection event: {detection_result.get('detection_class')} for {patient_id}")
+        return True
+
+    except Exception as e:
+        logger.error(f"[INFLUX] Failed to write apnea detection event: {e}")
+        return False

@@ -39,15 +39,15 @@ def get_patients():
     try:
         # 1. Fetch latest vitals
         vitals = influx_client.query_latest_sensor_values(patient_id)
-        heart_rate = int(vitals.get("heart_rate", 140)) if vitals.get("heart_rate") is not None else 140
-        spo2 = int(vitals.get("spo2", 97)) if vitals.get("spo2") is not None else 97
-        resp_rate = int(vitals.get("respiration_rate", 45)) if vitals.get("respiration_rate") is not None else 45
-        skin_temp = float(vitals.get("skin_temp", 36.8)) if vitals.get("skin_temp") is not None else 36.8
+        heart_rate = int(vitals["heart_rate"]) if vitals.get("heart_rate") is not None else None
+        spo2 = int(vitals["spo2"]) if vitals.get("spo2") is not None else None
+        resp_rate = int(vitals["respiration_rate"]) if vitals.get("respiration_rate") is not None else None
+        skin_temp = float(vitals["skin_temp"]) if vitals.get("skin_temp") is not None else None
         
         # 2. Fetch latest incubator environment readings
         incubator = influx_client.query_latest_incubator_values(patient_id)
-        air_temp = float(incubator.get("air_temp", 34.0))
-        humidity = int(incubator.get("humidity", 60))
+        air_temp = float(incubator["air_temp"]) if incubator.get("air_temp") is not None else None
+        humidity = int(incubator["humidity"]) if incubator.get("humidity") is not None else None
 
         # 3. Compile real time-series history from the last 10 minutes
         history = []
@@ -64,9 +64,9 @@ def get_patients():
 
             history.append({
                 "time": t_str,
-                "heartRate": int(pt["heart_rate"]) if pt.get("heart_rate") is not None else 140,
-                "spO2": int(pt["spo2"]) if pt.get("spo2") is not None else 97,
-                "temp": float(pt["skin_temp"]) if pt.get("skin_temp") is not None else 36.8
+                "heartRate": int(pt["heart_rate"]) if pt.get("heart_rate") is not None else None,
+                "spO2": int(pt["spo2"]) if pt.get("spo2") is not None else None,
+                "temp": float(pt["skin_temp"]) if pt.get("skin_temp") is not None else None
             })
 
         if not history:
@@ -100,12 +100,14 @@ def get_patients():
 
         status = build_status(heart_rate, spo2, skin_temp, resp_rate)
 
-        # Get central state statuses
-        from backend.control.system_state import prevention_manager, thermal_controller, humidity_monitor
-        import time as _time
+        # Get central state statuses (READ-ONLY — no actuator side effects)
+        from backend.control.system_state import prevention_manager, thermal_controller, humidity_monitor, driver
+        from backend.routes.apnea_detection import get_latest_detection
         prev_status = prevention_manager.get_status()
-        thermal_status = thermal_controller.process_temperature(_time.time(), air_temp)
-        humidity_status = humidity_monitor.process_humidity(humidity)
+        thermal_status = thermal_controller.get_status()
+        humidity_status = humidity_monitor.get_status()
+        detection_status = get_latest_detection()
+        actuators_status = driver.get_state().to_dict()
 
         # 5. Build final patient object structure
         baby = {
@@ -135,7 +137,9 @@ def get_patients():
             "systemStatus": {
                 "prevention": prev_status,
                 "thermal": thermal_status,
-                "humidity": humidity_status
+                "humidity": humidity_status,
+                "detection": detection_status,
+                "actuators": actuators_status
             }
         }
 
