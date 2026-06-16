@@ -18,7 +18,7 @@ INFLUX_ORG = os.getenv("INFLUX_ORG") or os.getenv("INFLUXDB_ORG") or "NeoGuard"
 INFLUX_BUCKET = os.getenv("INFLUX_BUCKET") or os.getenv("INFLUXDB_BUCKET") or "sensor_data"
 
 # Default target patient (default to baby_01 as in simulation writer)
-PATIENT_ID = os.getenv("PATIENT_ID", "baby_01")
+PATIENT_ID = os.getenv("PATIENT_ID", "baby_001")
 
 # Machine Learning model locations
 SOFTWARE_DIR = BASE_DIR.parent
