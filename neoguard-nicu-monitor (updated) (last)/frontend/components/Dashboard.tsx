@@ -96,14 +96,19 @@ const Dashboard: React.FC<DashboardProps> = ({ babies, alerts, onSelectBaby }) =
             <div className="p-5 grid grid-cols-3 gap-4">
               <div>
                 <span className="text-[10px] text-slate-400 font-bold uppercase block mb-1">Heart Rate</span>
-                <span className={`text-lg font-bold ${baby.heartRate > 160 || baby.heartRate < 100 ? 'text-rose-500' : 'text-slate-800'}`}>
-                  {baby.heartRate} <small className="text-[10px] font-normal opacity-50">bpm</small>
+                <span className={`text-lg font-bold ${
+                  baby.heartRate != null && (baby.heartRate > 160 || baby.heartRate < 100)
+                    ? 'text-rose-500' : 'text-slate-800'
+                }`}>
+                  {baby.heartRate ?? '--'} <small className="text-[10px] font-normal opacity-50">bpm</small>
                 </span>
               </div>
               <div>
                 <span className="text-[10px] text-slate-400 font-bold uppercase block mb-1">SpO2 (Neonatal)</span>
-                <span className={`text-lg font-bold ${baby.spO2 < 90 ? 'text-rose-500' : 'text-slate-800'}`}>
-                  {baby.spO2}%
+                <span className={`text-lg font-bold ${
+                  baby.spO2 != null && baby.spO2 < 90 ? 'text-rose-500' : 'text-slate-800'
+                }`}>
+                  {baby.spO2 != null ? `${baby.spO2}%` : '--'}
                 </span>
               </div>
               <div>
@@ -119,11 +124,15 @@ const Dashboard: React.FC<DashboardProps> = ({ babies, alerts, onSelectBaby }) =
               <div className="flex items-center gap-4">
                 <div className="flex items-center gap-1.5 text-slate-500">
                   <Thermometer size={14} className="text-orange-500" />
-                  <span className="text-[11px] font-bold">{baby.incubatorReadings.temp}°C</span>
+                  <span className="text-[11px] font-bold">
+                    {baby.incubatorReadings.temp != null ? `${baby.incubatorReadings.temp}°C` : '--'}
+                  </span>
                 </div>
                 <div className="flex items-center gap-1.5 text-slate-500">
                   <Droplets size={14} className="text-cyan-500" />
-                  <span className="text-[11px] font-bold">{baby.incubatorReadings.humidity}% RH</span>
+                  <span className="text-[11px] font-bold">
+                    {baby.incubatorReadings.humidity != null ? `${baby.incubatorReadings.humidity}% RH` : '--'}
+                  </span>
                 </div>
               </div>
               <button 

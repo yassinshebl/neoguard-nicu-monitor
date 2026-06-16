@@ -106,8 +106,8 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
             </div>
 
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <VitalCard label="Heart Rate" value={baby.heartRate} unit="bpm" color={baby.heartRate > 160 ? 'text-rose-600' : 'text-slate-800'} />
-              <VitalCard label="SpO2" value={baby.spO2} unit="%" color={baby.spO2 < 92 ? 'text-rose-600' : 'text-slate-800'} />
+              <VitalCard label="Heart Rate" value={baby.heartRate} unit="bpm" color={(baby.heartRate != null && baby.heartRate > 160) ? 'text-rose-600' : 'text-slate-800'} />
+              <VitalCard label="SpO2" value={baby.spO2} unit="%" color={(baby.spO2 != null && baby.spO2 < 92) ? 'text-rose-600' : 'text-slate-800'} />
               <VitalCard label="Vibration" value={baby.vibrationActivity} unit="sec" color={baby.vibrationActivity > baby.thresholds.vibrationLimit ? 'text-rose-600' : 'text-slate-800'} />
               <VitalCard label="Skin Temp" value={baby.temperature} unit="°C" />
             </div>
@@ -122,13 +122,13 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
             </div>
             <div className="h-72 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={baby.history}>
+                <LineChart data={baby.history.filter(h => h.heartRate != null || h.spO2 != null)}>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                   <XAxis dataKey="time" hide />
                   <YAxis orientation="right" tick={{ fontSize: 10 }} axisLine={false} tickLine={false} />
                   <Tooltip contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }} />
-                  <Line type="monotone" dataKey="heartRate" stroke="#3b82f6" strokeWidth={2} dot={false} />
-                  <Line type="monotone" dataKey="spO2" stroke="#10b981" strokeWidth={2} dot={false} />
+                  <Line type="monotone" dataKey="heartRate" stroke="#3b82f6" strokeWidth={2} dot={false} connectNulls />
+                  <Line type="monotone" dataKey="spO2" stroke="#10b981" strokeWidth={2} dot={false} connectNulls />
                 </LineChart>
               </ResponsiveContainer>
             </div>
@@ -223,7 +223,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
               <div className="space-y-1">
                 <div className="flex justify-between text-xs font-bold text-slate-600">
                   <span>Deterioration Score</span>
-                  <span>{baby.ml?.sepsis ? `${baby.ml.sepsis.percentage.toFixed(0)}%` : '--'}</span>
+                  <span>{baby.ml?.sepsis?.percentage != null ? `${baby.ml.sepsis.percentage.toFixed(0)}%` : '--'}</span>
                 </div>
                 {/* Visual Progress Bar */}
                 <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
@@ -281,7 +281,9 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
                   </div>
                   <div>
                     <div className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Internal Temp</div>
-                    <div className="text-lg font-bold">{baby.incubatorReadings.temp}°C</div>
+                    <div className="text-lg font-bold">
+                      {baby.incubatorReadings.temp != null ? `${baby.incubatorReadings.temp}°C` : '--'}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -292,7 +294,9 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
                   </div>
                   <div>
                     <div className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Humidity (RH)</div>
-                    <div className="text-lg font-bold">{baby.incubatorReadings.humidity}%</div>
+                    <div className="text-lg font-bold">
+                      {baby.incubatorReadings.humidity != null ? `${baby.incubatorReadings.humidity}%` : '--'}
+                    </div>
                   </div>
                 </div>
               </div>

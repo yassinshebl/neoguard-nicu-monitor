@@ -242,7 +242,7 @@ def query_latest_incubator_values(patient_id: str) -> dict:
                         t_val = t_val.replace(tzinfo=timezone.utc)
                     age = (datetime.now(timezone.utc) - t_val).total_seconds()
                     result["timestamp"] = t_val.isoformat() if hasattr(t_val, "isoformat") else str(t_val)
-                    if age > 15.0:
+                    if age > 30.0:
                         result["data_status"] = "stale"
                         client.close()
                         return result
@@ -277,7 +277,7 @@ def query_latest_incubator_values(patient_id: str) -> dict:
                         t_val = t_val.replace(tzinfo=timezone.utc)
                     age = (datetime.now(timezone.utc) - t_val).total_seconds()
                     result["timestamp"] = t_val.isoformat() if hasattr(t_val, "isoformat") else str(t_val)
-                    if age > 15.0:
+                    if age > 30.0:
                         result["data_status"] = "stale"
                         break
                     else:
@@ -384,7 +384,7 @@ def query_latest_system_status() -> dict:
                     if t_val.tzinfo is None:
                         t_val = t_val.replace(tzinfo=timezone.utc)
                     age_seconds = (datetime.now(timezone.utc) - t_val).total_seconds()
-                    if age_seconds > 15.0:
+                    if age_seconds > 30.0:
                         # Stale status means offline/disconnected
                         result["ppg_status"] = "offline"
                         result["temperature_sensor_status"] = "offline"
