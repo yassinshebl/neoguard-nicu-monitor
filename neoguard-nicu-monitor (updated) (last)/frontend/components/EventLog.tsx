@@ -16,7 +16,8 @@ interface SystemEvent {
 }
 
 const SeverityBadge: React.FC<{ severity: string }> = ({ severity }) => {
-  switch (severity.toLowerCase()) {
+  const sev = severity ? severity.toLowerCase() : '';
+  switch (sev) {
     case 'critical':
       return <span className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-700 uppercase"><AlertCircle size={10}/> Critical</span>;
     case 'high':
@@ -54,9 +55,13 @@ const EventLog: React.FC<EventLogProps> = ({ patientId }) => {
   }, [patientId, limit, range]);
 
   const filteredEvents = events.filter(evt => {
-    const matchesSearch = evt.message.toLowerCase().includes(search.toLowerCase()) || 
-                          evt.event_type.toLowerCase().includes(search.toLowerCase());
-    const matchesSeverity = severityFilter === 'ALL' || evt.severity.toUpperCase() === severityFilter.toUpperCase();
+    const msg = evt.message || "";
+    const type = evt.event_type || "";
+    const sev = evt.severity || "";
+    
+    const matchesSearch = msg.toLowerCase().includes(search.toLowerCase()) || 
+                          type.toLowerCase().includes(search.toLowerCase());
+    const matchesSeverity = severityFilter === 'ALL' || sev.toUpperCase() === severityFilter.toUpperCase();
     return matchesSearch && matchesSeverity;
   });
 
