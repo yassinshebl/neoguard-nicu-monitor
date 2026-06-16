@@ -22,7 +22,8 @@ router = APIRouter(prefix="/api/patients", tags=["Apnea Detection"])
 # ------------------------------------------------------------------
 
 class LiveDetectionRequest(BaseModel):
-    """Request body for live apnea detection."""
+    """Request body for live apnea detection from camera + PPG."""
+    # Camera respiratory fields
     time_since_last_breath_sec: Optional[float] = Field(
         default=None,
         description="Growing real-time pause value from camera (seconds)."
@@ -31,18 +32,33 @@ class LiveDetectionRequest(BaseModel):
         default=None,
         description="Longest completed pause in the rolling window (seconds)."
     )
+    mean_rr: Optional[float] = Field(
+        default=None,
+        description="Mean respiratory rate from camera (breaths/min)."
+    )
+    min_rr: Optional[float] = Field(default=None)
+    max_rr: Optional[float] = Field(default=None)
+    signal_quality: Optional[str] = Field(
+        default=None,
+        description="Camera signal quality: good / moderate / bad."
+    )
+    breathing_detected: Optional[bool] = Field(
+        default=None,
+        description="Whether the camera module detected active breathing."
+    )
+    motion_artifact_flag: Optional[bool] = Field(
+        default=None,
+        description="True if the camera signal has motion artifacts."
+    )
+    # PPG vital signs (from sensor_writer_influx.py — optional, may arrive separately)
     heart_rate: Optional[float] = Field(
         default=None,
         description="Current heart rate from PPG sensor (bpm)."
     )
     spo2: Optional[float] = Field(
         default=None,
-        description="Current SpO₂ from PPG sensor (%)."
+        description="Current SpO2 from PPG sensor (%)."
     )
-    mean_rr: Optional[float] = Field(default=None)
-    min_rr: Optional[float] = Field(default=None)
-    max_rr: Optional[float] = Field(default=None)
-    signal_quality: Optional[str] = Field(default=None)
     store_result: bool = Field(default=True)
 
 

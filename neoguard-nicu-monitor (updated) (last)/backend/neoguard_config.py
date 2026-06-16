@@ -72,6 +72,22 @@ class NeoGuardConfig:
     """
 
     # ------------------------------------------------------------------
+    # Deployment Role & Control Loop
+    # ------------------------------------------------------------------
+    # Determines which machine this backend is running on.
+    # "server"       → API/dashboard only, NO hardware access (default, safe)
+    # "raspberry_pi" → Full hardware control (sensors, GPIO, Arduino, actuators)
+    DEPLOYMENT_ROLE: str = field(
+        default_factory=lambda: _env_str("DEPLOYMENT_ROLE", "server")
+    )
+    # Master switch for the background hardware control loop.
+    # Must be True AND DEPLOYMENT_ROLE="raspberry_pi" to start the loop.
+    # Defaults to False for safety — the server never runs the loop.
+    ENABLE_CONTROL_LOOP: bool = field(
+        default_factory=lambda: _env_bool("ENABLE_CONTROL_LOOP", False)
+    )
+
+    # ------------------------------------------------------------------
     # Operating Mode
     # ------------------------------------------------------------------
     # When True, actuator commands are logged but no real GPIO is used.
@@ -87,20 +103,46 @@ class NeoGuardConfig:
     )
 
     # ------------------------------------------------------------------
-    # Arduino Serial Vibration Motor Interface
+    # Arduino Serial Vibration Motor Interface (legacy — disabled)
     # ------------------------------------------------------------------
-    # Master switch for Arduino serial communication.
-    # When False, vibration commands are logged but not sent over serial.
+    # Arduino + DRV2605L is NOT used in the current hardware setup.
+    # Prevention vibration is handled by AudioSVSController (MAX98357A + LRA).
+    # These fields are retained for backward compatibility only.
     ARDUINO_SERIAL_ENABLED: bool = field(
         default_factory=lambda: _env_bool("ARDUINO_SERIAL_ENABLED", False)
     )
-    # Serial port path (Linux/Pi: /dev/ttyACM0, Windows: COM3, etc.)
     ARDUINO_SERIAL_PORT: str = field(
         default_factory=lambda: _env_str("ARDUINO_SERIAL_PORT", "/dev/ttyACM0")
     )
-    # Baud rate for Arduino serial communication.
     ARDUINO_BAUD_RATE: int = field(
         default_factory=lambda: _env_int("ARDUINO_BAUD_RATE", 115200)
+    )
+
+    # ------------------------------------------------------------------
+    # SVS Audio Prevention (MAX98357A I2S Amplifiers + LRA Actuators)
+    # ------------------------------------------------------------------
+    # Master switch for audio-based SVS prevention via MAX98357A boards.
+    # Set to True on the Raspberry Pi; must remain False on the server.
+    SVS_AUDIO_ENABLED: bool = field(
+        default_factory=lambda: _env_bool("SVS_AUDIO_ENABLED", False)
+    )
+    # sounddevice output device index for the MAX98357A I2S interface.
+    SVS_AUDIO_DEVICE_ID: int = field(
+        default_factory=lambda: _env_int("SVS_AUDIO_DEVICE_ID", 1)
+    )
+    # Stochastic frequency range for LRA excitation (Hz).
+    SVS_FREQ_MIN: float = field(
+        default_factory=lambda: _env_float("SVS_FREQ_MIN", 140.0)
+    )
+    SVS_FREQ_MAX: float = field(
+        default_factory=lambda: _env_float("SVS_FREQ_MAX", 170.0)
+    )
+    # Stochastic amplitude range (0.0 – 1.0 fraction of full scale).
+    SVS_AMP_MIN: float = field(
+        default_factory=lambda: _env_float("SVS_AMP_MIN", 0.08)
+    )
+    SVS_AMP_MAX: float = field(
+        default_factory=lambda: _env_float("SVS_AMP_MAX", 0.16)
     )
 
     # ------------------------------------------------------------------
@@ -170,10 +212,13 @@ class NeoGuardConfig:
         default_factory=lambda: _env_int("CONFIRMED_APNEA_ABSENCE_SEC", 20)
     )
 
-    # Seconds to wait after vibrator OFF before trusting radar data,
-    # because mattress vibration affects radar readings.
-    RADAR_SETTLING_DELAY_SEC: int = field(
-        default_factory=lambda: _env_int("RADAR_SETTLING_DELAY_SEC", 2)
+    # Seconds to wait after vibrator OFF before trusting the camera respiration
+    # signal, because mattress vibration can cause marker motion artifacts.
+    RESPIRATION_SETTLING_DELAY_SEC: int = field(
+        default_factory=lambda: _env_int(
+            "RESPIRATION_SETTLING_DELAY_SEC",
+            _env_int("RADAR_SETTLING_DELAY_SEC", 2),  # legacy env fallback
+        )
     )
 
     # ------------------------------------------------------------------

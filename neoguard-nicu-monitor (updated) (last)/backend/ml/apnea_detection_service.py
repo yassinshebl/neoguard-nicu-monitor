@@ -22,6 +22,7 @@ diagnosis of neonatal apnea. All clinical decisions must be made by qualified
 medical personnel.
 """
 
+import math
 import logging
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
@@ -327,8 +328,13 @@ def detect_apnea_from_window(
     """
     Run apnea detection on historical InfluxDB data for a patient.
 
-    Queries the last `window_minutes` of sensor data, extracts the
-    relevant features, and applies the rule-based detection engine.
+    Queries the last `window_minutes` of:
+      - camera_respiration (primary respiratory source)
+      - sensor_data / physiological_vitals (HR, SpO2, temp)
+
+    Camera data is the authoritative source for pause/respiration features.
+    If camera data is absent, the result includes a warning and detection
+    accuracy is limited to HR/SpO2 based rules only.
 
     Args:
         patient_id: The patient identifier.
@@ -341,39 +347,50 @@ def detect_apnea_from_window(
         from backend.db import influx_client
         from backend.ml import feature_extraction
 
-        # Query sensor data from InfluxDB
-        points = influx_client.query_sensor_window(
-            patient_id, int(window_minutes)
+        window_ceil = math.ceil(window_minutes)
+
+        # 1. Camera respiration (primary respiratory source)
+        camera_points = influx_client.query_camera_respiration_window(
+            patient_id, window_ceil
         )
 
-        if not points:
-            return {
-                "success": False,
-                "patient_id": patient_id,
-                "error": "No sensor data available for detection window.",
-                "detection_method": "rule_based_window",
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-            }
-
-        # Extract features needed for detection
-        features = feature_extraction.extract_apnea_features(
-            points,
-            feature_cols=[
-                "max_pause_sec", "min_hr", "brady_min_hr", "min_spo2",
-                "mean_rr", "min_rr", "max_rr", "mean_hr", "mean_spo2",
-            ],
+        # 2. Vital signs (HR, SpO2, temp)
+        vital_points = influx_client.query_sensor_window(
+            patient_id, window_ceil
         )
+
+        # 3. Extract camera respiratory features
+        camera_data_available = len(camera_points) > 0
+        if camera_data_available:
+            resp_features = feature_extraction.extract_camera_respiratory_features_for_detection(
+                camera_points
+            )
+        else:
+            resp_features = {}
+
+        # 4. Extract vital features (HR, SpO2)
+        vital_features = feature_extraction.extract_apnea_features(vital_points)
+
+        # 5. Determine effective pause from camera
+        if camera_data_available:
+            max_pause_sec = max(
+                resp_features.get("time_since_last_breath_sec", 0.0) or 0.0,
+                resp_features.get("max_pause_sec", 0.0) or 0.0,
+            )
+        else:
+            # No camera data — cannot detect respiratory pauses
+            max_pause_sec = 0.0
 
         result = apply_apnea_detection_rules(
-            max_pause_sec=features.get("max_pause_sec", 0.0),
-            min_hr=features.get("min_hr"),
-            brady_min_hr=features.get("brady_min_hr"),
-            min_spo2=features.get("min_spo2"),
-            mean_rr=features.get("mean_rr"),
-            min_rr=features.get("min_rr"),
-            max_rr=features.get("max_rr"),
-            mean_hr=features.get("mean_hr"),
-            mean_spo2=features.get("mean_spo2"),
+            max_pause_sec=max_pause_sec,
+            min_hr=vital_features.get("min_hr"),
+            brady_min_hr=vital_features.get("brady_min_hr"),
+            min_spo2=vital_features.get("min_spo2"),
+            mean_rr=resp_features.get("mean_rr") if camera_data_available else vital_features.get("mean_rr"),
+            min_rr=resp_features.get("min_rr") if camera_data_available else vital_features.get("min_rr"),
+            max_rr=resp_features.get("max_rr") if camera_data_available else vital_features.get("max_rr"),
+            mean_hr=vital_features.get("mean_hr"),
+            mean_spo2=vital_features.get("mean_spo2"),
         )
 
         result["success"] = True
@@ -381,6 +398,13 @@ def detect_apnea_from_window(
         result["detection_method"] = "rule_based_window"
         result["timestamp"] = datetime.now(timezone.utc).isoformat()
         result["detection_window_minutes"] = window_minutes
+        result["camera_data_available"] = camera_data_available
+
+        if not camera_data_available:
+            result["warnings"] = result.get("warnings", []) + [
+                "camera_respiration_missing: Pause-based detection unavailable. "
+                "Only HR/SpO2 rules are active. Ensure camera_respiration_service is running."
+            ]
 
         return result
 

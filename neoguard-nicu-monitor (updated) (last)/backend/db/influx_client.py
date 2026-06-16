@@ -45,6 +45,12 @@ def query_latest_sensor_values(patient_id: str) -> dict:
         "spo2": None,
         "respiration_rate": None,
         "skin_temp": None,
+        # Camera respiration fields — populated from camera_respiration measurement
+        "time_since_last_breath_sec": None,
+        "max_pause_sec": None,
+        "breathing_detected": None,
+        "signal_quality": None,
+        "mean_rr": None,
     }
     
     try:
@@ -114,8 +120,26 @@ def query_latest_sensor_values(patient_id: str) -> dict:
                         
         except Exception as e:
             logger.error(f"Error querying fallback sensor_data: {e}")
-            
+
     client.close()
+
+    # Enrich with latest camera respiration data
+    try:
+        cam = query_latest_camera_respiration(patient_id)
+        if cam:
+            # respiration_rate from camera (mean_rr is the canonical camera field)
+            result["respiration_rate"] = cam.get("respiration_rate") or cam.get("mean_rr")
+            result["mean_rr"] = cam.get("mean_rr")
+            result["time_since_last_breath_sec"] = cam.get("time_since_last_breath_sec")
+            result["max_pause_sec"] = cam.get("max_pause_sec")
+            result["breathing_detected"] = cam.get("breathing_detected")
+            result["signal_quality"] = cam.get("signal_quality")
+            # Use camera timestamp if no vitals timestamp exists
+            if result["timestamp"] is None and cam.get("timestamp"):
+                result["timestamp"] = cam["timestamp"]
+    except Exception as e:
+        logger.warning(f"Could not enrich vitals with camera respiration: {e}")
+
     return result
 
 
@@ -414,6 +438,186 @@ def get_data_quality(vitals: dict, window_points: list) -> dict:
         "has_skin_temp": vitals.get("skin_temp") is not None,
         "window_points": len(window_points)
     }
+
+
+def write_camera_respiration(reading: dict) -> bool:
+    """
+    Persist a camera respiration reading to InfluxDB.
+
+    Measurement: camera_respiration
+    Tags:   patient_id, sensor_id, signal_quality
+    Fields: all respiratory / pause / quality numeric fields
+            + respiration_rate (compatibility alias for mean_rr)
+    """
+    try:
+        from influxdb_client import Point
+        from influxdb_client.client.write_api import SYNCHRONOUS
+
+        client = get_influx_client()
+        write_api = client.write_api(write_options=SYNCHRONOUS)
+
+        point = (
+            Point("camera_respiration")
+            .tag("patient_id", reading.get("patient_id", "unknown"))
+            .tag("sensor_id", reading.get("sensor_id", "camera_rr_01"))
+            .tag("signal_quality", reading.get("signal_quality", "unknown"))
+        )
+
+        float_fields = [
+            "marker_y", "movement_signal", "smoothed_signal",
+            "rr_instant", "mean_rr", "min_rr", "max_rr", "std_rr",
+            "mean_ibi", "std_ibi",
+            "time_since_last_breath_sec", "max_pause_sec",
+            "total_pause_duration_sec", "signal_quality_score",
+        ]
+        for field in float_fields:
+            val = reading.get(field)
+            if val is not None:
+                point = point.field(field, float(val))
+
+        # respiration_rate compatibility alias (backend reads this field name)
+        mean_rr = reading.get("mean_rr")
+        if mean_rr is not None:
+            point = point.field("respiration_rate", float(mean_rr))
+
+        int_fields = [
+            "num_breaths",
+            "pause_count_10s", "pause_count_20s", "pause_count_30s",
+            "has_pause_10s", "has_pause_20s", "has_pause_30s",
+        ]
+        for field in int_fields:
+            val = reading.get(field)
+            if val is not None:
+                point = point.field(field, int(val))
+
+        bool_fields = ["breathing_detected", "motion_artifact_flag"]
+        for field in bool_fields:
+            val = reading.get(field)
+            if val is not None:
+                point = point.field(field, bool(val))
+
+        write_api.write(bucket=config.INFLUX_BUCKET, org=config.INFLUX_ORG, record=point)
+        client.close()
+        logger.info(f"[INFLUX] Wrote camera_respiration for {reading.get('patient_id')}")
+        return True
+
+    except Exception as e:
+        logger.error(f"[INFLUX] Failed to write camera_respiration: {e}")
+        return False
+
+
+def query_camera_respiration_window(patient_id: str, minutes: int) -> list:
+    """
+    Retrieve a time-series window of camera respiration data for a patient.
+
+    Returns a list of dicts, each containing all camera_respiration fields,
+    sorted by time ascending. Used for apnea feature extraction.
+    """
+    client = get_influx_client()
+    query_api = client.query_api()
+
+    query = f'''
+    from(bucket: "{config.INFLUX_BUCKET}")
+      |> range(start: -{minutes}m)
+      |> filter(fn: (r) => r._measurement == "camera_respiration")
+      |> filter(fn: (r) => r.patient_id == "{patient_id}")
+      |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
+      |> sort(columns: ["_time"], desc: false)
+    '''
+
+    points = []
+    try:
+        tables = query_api.query(query, org=config.INFLUX_ORG)
+        for table in tables:
+            for record in table.records:
+                vals = record.values
+                t_val = vals.get("_time")
+                point = {
+                    "patient_id": patient_id,
+                    "timestamp": t_val.isoformat() if hasattr(t_val, "isoformat") else str(t_val),
+                }
+                camera_fields = [
+                    "marker_y", "movement_signal", "smoothed_signal",
+                    "rr_instant", "mean_rr", "min_rr", "max_rr", "std_rr",
+                    "mean_ibi", "std_ibi", "num_breaths",
+                    "time_since_last_breath_sec", "max_pause_sec",
+                    "pause_count_10s", "pause_count_20s", "pause_count_30s",
+                    "total_pause_duration_sec",
+                    "has_pause_10s", "has_pause_20s", "has_pause_30s",
+                    "breathing_detected", "signal_quality_score",
+                    "motion_artifact_flag", "respiration_rate",
+                ]
+                for field in camera_fields:
+                    val = vals.get(field)
+                    if val is not None:
+                        try:
+                            point[field] = float(val)
+                        except (TypeError, ValueError):
+                            point[field] = val
+                # Tags
+                point["signal_quality"] = vals.get("signal_quality")
+                point["sensor_id"] = vals.get("sensor_id", "camera_rr_01")
+                points.append(point)
+    except Exception as e:
+        logger.warning(f"Error querying camera_respiration window: {e}")
+
+    client.close()
+    return points
+
+
+def query_latest_camera_respiration(patient_id: str) -> dict:
+    """
+    Get the single most recent camera respiration reading for a patient.
+
+    Returns a dict of the latest camera fields, or an empty dict if none found.
+    """
+    client = get_influx_client()
+    query_api = client.query_api()
+
+    query = f'''
+    from(bucket: "{config.INFLUX_BUCKET}")
+      |> range(start: -24h)
+      |> filter(fn: (r) => r._measurement == "camera_respiration")
+      |> filter(fn: (r) => r.patient_id == "{patient_id}")
+      |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
+      |> sort(columns: ["_time"], desc: true)
+      |> limit(n: 1)
+    '''
+
+    result = {}
+    try:
+        tables = query_api.query(query, org=config.INFLUX_ORG)
+        for table in tables:
+            for record in table.records:
+                vals = record.values
+                t_val = vals.get("_time")
+                result["timestamp"] = (
+                    t_val.isoformat() if hasattr(t_val, "isoformat") else str(t_val)
+                )
+                for field in [
+                    "mean_rr", "min_rr", "max_rr", "std_rr",
+                    "mean_ibi", "std_ibi", "num_breaths",
+                    "time_since_last_breath_sec", "max_pause_sec",
+                    "pause_count_10s", "pause_count_20s", "pause_count_30s",
+                    "total_pause_duration_sec",
+                    "has_pause_10s", "has_pause_20s", "has_pause_30s",
+                    "breathing_detected", "signal_quality_score",
+                    "motion_artifact_flag", "respiration_rate",
+                    "rr_instant", "marker_y",
+                ]:
+                    val = vals.get(field)
+                    if val is not None:
+                        try:
+                            result[field] = float(val)
+                        except (TypeError, ValueError):
+                            result[field] = val
+                result["signal_quality"] = vals.get("signal_quality")
+                break
+    except Exception as e:
+        logger.warning(f"Error querying latest camera_respiration: {e}")
+
+    client.close()
+    return result
 
 
 def write_apnea_detection_event(patient_id: str, detection_result: dict) -> bool:

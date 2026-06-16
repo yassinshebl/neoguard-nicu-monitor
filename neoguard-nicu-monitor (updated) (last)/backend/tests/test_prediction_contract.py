@@ -50,11 +50,11 @@ def test_run_predictions_contract(monkeypatch):
         "store_result": True
     }
     
-    response = client.post("/api/patients/baby_01/predictions/run", json=request_body)
+    response = client.post("/api/patients/baby_001/predictions/run", json=request_body)
     assert response.status_code == 200
     
     data = response.json()
-    assert data["patient_id"] == "baby_01"
+    assert data["patient_id"] == "baby_001"
     assert "apnea" in data
     assert "sepsis" in data
     assert data["apnea"]["success"] is True

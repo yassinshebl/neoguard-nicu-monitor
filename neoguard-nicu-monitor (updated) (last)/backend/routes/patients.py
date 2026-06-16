@@ -101,13 +101,15 @@ def get_patients():
         status = build_status(heart_rate, spo2, skin_temp, resp_rate)
 
         # Get central state statuses (READ-ONLY — no actuator side effects)
-        from backend.control.system_state import prevention_manager, thermal_controller, humidity_monitor, driver
+        # NOTE: Access via module reference so initialize_hardware() replacements
+        # are reflected on the Pi.
+        from backend.control import system_state
         from backend.routes.apnea_detection import get_latest_detection
-        prev_status = prevention_manager.get_status()
-        thermal_status = thermal_controller.get_status()
-        humidity_status = humidity_monitor.get_status()
+        prev_status = system_state.prevention_manager.get_status()
+        thermal_status = system_state.thermal_controller.get_status()
+        humidity_status = system_state.humidity_monitor.get_status()
         detection_status = get_latest_detection()
-        actuators_status = driver.get_state().to_dict()
+        actuators_status = system_state.driver.get_state().to_dict()
         
         hw_status = influx_client.query_latest_system_status()
 
@@ -115,7 +117,7 @@ def get_patients():
         baby = {
             "id": patient_id,
             "name": "Baby 01",
-            "vibrationActivity": 42 if prevention_manager.vibration_active else 0,
+            "vibrationActivity": 42 if system_state.prevention_manager.vibration_active else 0,
             "heartRate": heart_rate,
             "spO2": spo2,
             "temperature": skin_temp,

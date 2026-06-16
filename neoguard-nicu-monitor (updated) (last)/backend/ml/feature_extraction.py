@@ -208,12 +208,97 @@ def extract_base_physiological_features(window_points: list[dict]) -> dict:
     return features
 
 
-def extract_apnea_features(window_points: list[dict], required_features: list[str]) -> dict:
+def extract_camera_respiratory_features(camera_points: list[dict]) -> dict:
+    """
+    Aggregate camera_respiration InfluxDB records into respiratory features
+    for the apnea prediction model.
+
+    Each point in camera_points should contain the fields written by
+    CameraInfluxWriter / write_camera_respiration():
+        mean_rr, std_rr, min_rr, max_rr,
+        mean_ibi, std_ibi, num_breaths,
+        time_since_last_breath_sec, max_pause_sec,
+        pause_count_10s/20s/30s, total_pause_duration_sec,
+        has_pause_10s/20s/30s, breathing_detected
+
+    Returns a flat feature dict suitable for inclusion in the prediction window.
+    """
+    if not camera_points:
+        return {
+            "mean_rr": np.nan, "std_rr": np.nan,
+            "min_rr": np.nan, "max_rr": np.nan,
+            "mean_ibi": np.nan, "std_ibi": np.nan,
+            "num_breaths": 0,
+            "max_pause_sec": 0.0,
+            "time_since_last_breath_sec": 0.0,
+            "pause_count_10s": 0, "pause_count_20s": 0, "pause_count_30s": 0,
+            "total_pause_duration_sec": 0.0,
+            "has_pause_10s": 0, "has_pause_20s": 0, "has_pause_30s": 0,
+        }
+
+    def _vals(field):
+        return [
+            float(p[field]) for p in camera_points
+            if p.get(field) is not None and not np.isnan(float(p[field]))
+        ]
+
+    mean_rr_vals = _vals("mean_rr")
+    ibi_vals = _vals("mean_ibi")
+    pause_vals = _vals("max_pause_sec")
+    time_since_vals = _vals("time_since_last_breath_sec")
+    num_breaths_vals = _vals("num_breaths")
+    std_rr_vals = _vals("std_rr")
+    std_ibi_vals = _vals("std_ibi")
+
+    return {
+        "mean_rr": float(np.mean(mean_rr_vals)) if mean_rr_vals else np.nan,
+        "std_rr": float(np.mean(std_rr_vals)) if std_rr_vals else np.nan,
+        "min_rr": float(np.min(_vals("min_rr"))) if _vals("min_rr") else np.nan,
+        "max_rr": float(np.max(_vals("max_rr"))) if _vals("max_rr") else np.nan,
+        "mean_ibi": float(np.mean(ibi_vals)) if ibi_vals else np.nan,
+        "std_ibi": float(np.mean(std_ibi_vals)) if std_ibi_vals else np.nan,
+        "num_breaths": int(np.sum(num_breaths_vals)) if num_breaths_vals else 0,
+        "max_pause_sec": float(np.max(pause_vals)) if pause_vals else 0.0,
+        "time_since_last_breath_sec": float(np.max(time_since_vals)) if time_since_vals else 0.0,
+        "pause_count_10s": int(np.sum(_vals("pause_count_10s"))) if _vals("pause_count_10s") else 0,
+        "pause_count_20s": int(np.sum(_vals("pause_count_20s"))) if _vals("pause_count_20s") else 0,
+        "pause_count_30s": int(np.sum(_vals("pause_count_30s"))) if _vals("pause_count_30s") else 0,
+        "total_pause_duration_sec": float(np.max(_vals("total_pause_duration_sec"))) if _vals("total_pause_duration_sec") else 0.0,
+        "has_pause_10s": int(any(v > 0 for v in _vals("has_pause_10s"))),
+        "has_pause_20s": int(any(v > 0 for v in _vals("has_pause_20s"))),
+        "has_pause_30s": int(any(v > 0 for v in _vals("has_pause_30s"))),
+    }
+
+
+def extract_camera_respiratory_features_for_detection(camera_points: list[dict]) -> dict:
+    """
+    Aggregate camera_respiration records for real-time apnea detection.
+
+    Differs from extract_camera_respiratory_features() in that the effective
+    pause is max(time_since_last_breath_sec, max_pause_sec), so a growing
+    real-time gap is always captured even if no completed pause exists yet.
+    """
+    features = extract_camera_respiratory_features(camera_points)
+
+    effective_pause = max(
+        features.get("time_since_last_breath_sec", 0.0) or 0.0,
+        features.get("max_pause_sec", 0.0) or 0.0,
+    )
+    features["effective_pause_sec"] = effective_pause
+    return features
+
+
+def extract_apnea_features(window_points: list[dict], required_features=None) -> dict:
     """
     Computes features for the Apnea Risk Classification model.
+
+    When required_features is None (detection path), returns all base features
+    without validate_features filtering. When a list is provided (ML model path),
+    validates and fills missing features with NaN for the model imputer.
     """
     base_features = extract_base_physiological_features(window_points)
-    # Filter and format specifically for Apnea model requirements
+    if required_features is None:
+        return base_features
     return validate_features(base_features, required_features)
 
 

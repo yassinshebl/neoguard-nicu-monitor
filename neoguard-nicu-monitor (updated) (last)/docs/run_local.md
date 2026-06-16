@@ -55,7 +55,7 @@ Before starting, ensure your machine has the following tools installed:
    INFLUXDB_TOKEN=PASTE_YOUR_COPIED_TOKEN_HERE
    INFLUXDB_ORG=NeoGuard
    INFLUXDB_BUCKET=sensor_data
-   PATIENT_ID=baby_01
+   PATIENT_ID=baby_001
    ```
 4. Install all backend python packages:
    ```bash
@@ -70,7 +70,7 @@ To allow the Machine Learning models (especially the 6-hour sepsis model) to imm
 ```bash
 python backend/dev_tools/seed_influx_demo_data.py --scenario sepsis
 ```
-This generates and writes 6 hours of realistic clinical trending data for patient `baby_01` straight to InfluxDB in under 30 seconds.
+This generates and writes 6 hours of realistic clinical trending data for patient `baby_001` straight to InfluxDB in under 30 seconds.
 
 ---
 
@@ -111,7 +111,7 @@ python data_writer.py
    npm run dev
    ```
 4. Open the displayed local link in your browser (usually `http://localhost:5173`).
-5. click on **baby_01** to inspect live telemetry cards, run machine learning predictions, and view the AI clinical insights dashboard!
+5. click on **baby_001** to inspect live telemetry cards, run machine learning predictions, and view the AI clinical insights dashboard!
 
 ---
 

@@ -72,7 +72,7 @@ def test_get_events(mock_query_events):
     mock_query_events.return_value = [
         {
             "timestamp": "2026-06-13T12:00:00Z",
-            "patient_id": "baby_01",
+            "patient_id": "baby_001",
             "event_type": "TEST_EVENT",
             "severity": "Warning",
             "message": "Test alert message",
@@ -86,7 +86,7 @@ def test_get_events(mock_query_events):
     assert len(data) == 1
     assert data[0]["event_type"] == "TEST_EVENT"
     mock_query_events.assert_called_once_with(
-        patient_id="baby_01", limit=10, start_range="-1h"
+        patient_id="baby_001", limit=10, start_range="-1h"
     )
 
 
@@ -110,7 +110,7 @@ def test_system_status_endpoint(
         "timestamp": "2026-05-24T07:00:00Z"
     }
     mock_sensor.return_value = {
-        "patient_id": "baby_01",
+        "patient_id": "baby_001",
         "timestamp": "2026-05-24T07:00:00Z",
         "heart_rate": 140.0,
         "spo2": 98.0,

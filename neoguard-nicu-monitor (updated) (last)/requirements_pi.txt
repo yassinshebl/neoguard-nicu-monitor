@@ -1,9 +1,44 @@
+# NeoGuard Raspberry Pi Dependencies
+# ====================================
+# Install with: pip install -r requirements_pi.txt
+#
+# Camera dependencies (Picamera2 is NOT available via pip — install via apt):
+#   sudo apt install -y python3-picamera2
+#
+# Audio / SVS dependencies:
+#   sudo apt install -y portaudio19-dev
+#   pip install sounddevice
+#
+# I2C tools (for ADXL345 verification):
+#   sudo apt install -y i2c-tools
+
+# ── InfluxDB client ──────────────────────────────────────────────────────────
 influxdb-client>=1.30.0
+
+# ── Environment / config ─────────────────────────────────────────────────────
 python-dotenv>=1.0.0
+
+# ── I2C / sensor drivers ─────────────────────────────────────────────────────
+smbus2                           # ADXL345 I2C (bus 3, 0x53) + SHT31 fallback
 adafruit-blinka
-adafruit-circuitpython-sht31d
-smbus2
-numpy
-sparkfun-qwiic-max3010x
+adafruit-circuitpython-sht31d    # SHT31 temperature/humidity sensor
+sparkfun-qwiic-max3010x          # MAX30102 pulse-oximeter (HR + SpO2)
 sparkfun-qwiic-i2c
+
+# ── Numerical / signal processing ────────────────────────────────────────────
+numpy
+
+# ── Camera / computer vision ─────────────────────────────────────────────────
+# Note: picamera2 must be installed via apt (not pip):
+#   sudo apt install -y python3-picamera2
+opencv-python                    # OpenCV for marker tracking (webcam fallback)
+# opencv-python-headless         # Alternative for headless Pi deployments
+
+# ── SVS audio (MAX98357A I2S amplifier) ──────────────────────────────────────
+# Note: portaudio19-dev must be installed first via apt:
+#   sudo apt install -y portaudio19-dev
+sounddevice                      # I2S audio output to MAX98357A amplifiers
+
+# ── HTTP / serial (optional integration) ─────────────────────────────────────
 requests
+pyserial                         # Legacy Arduino serial (disabled by default)

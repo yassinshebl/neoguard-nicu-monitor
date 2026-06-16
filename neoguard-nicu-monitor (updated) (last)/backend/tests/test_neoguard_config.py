@@ -59,7 +59,7 @@ class TestNeoGuardConfigDefaults:
         from backend.neoguard_config import NeoGuardConfig
         cfg = NeoGuardConfig()
         assert cfg.CONFIRMED_APNEA_ABSENCE_SEC == 20
-        assert cfg.RADAR_SETTLING_DELAY_SEC == 2
+        assert cfg.RESPIRATION_SETTLING_DELAY_SEC == 2
 
     def test_thermal_thresholds_ordered(self):
         from backend.neoguard_config import NeoGuardConfig

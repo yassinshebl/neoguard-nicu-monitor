@@ -17,8 +17,12 @@ INFLUX_TOKEN = os.getenv("INFLUX_TOKEN") or os.getenv("INFLUXDB_TOKEN") or ""
 INFLUX_ORG = os.getenv("INFLUX_ORG") or os.getenv("INFLUXDB_ORG") or "NeoGuard"
 INFLUX_BUCKET = os.getenv("INFLUX_BUCKET") or os.getenv("INFLUXDB_BUCKET") or "sensor_data"
 
-# Default target patient (default to baby_01 as in simulation writer)
+# Default target patient
 PATIENT_ID = os.getenv("PATIENT_ID", "baby_001")
+
+# Deployment role separation
+DEPLOYMENT_ROLE = os.getenv("DEPLOYMENT_ROLE", "server").lower()
+ENABLE_CONTROL_LOOP = os.getenv("ENABLE_CONTROL_LOOP", "false").lower() in ("1", "true", "yes", "on")
 
 # Machine Learning model locations
 SOFTWARE_DIR = BASE_DIR.parent

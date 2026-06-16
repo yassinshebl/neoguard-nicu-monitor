@@ -77,7 +77,7 @@ export async function fetchAllData(
 
 /**
  * Execute machine learning model scoring run for a patient.
- * @param patientId The patient ID (e.g. baby_01)
+ * @param patientId The patient ID (e.g. baby_001)
  */
 export async function runPredictions(patientId: string): Promise<any> {
     const response = await fetch(`${API_BASE_URL}/patients/${patientId}/predictions/run`, {

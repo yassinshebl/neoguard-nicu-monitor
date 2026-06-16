@@ -79,7 +79,7 @@ def test_get_patients_compatibility(monkeypatch):
     patient = data[0]
     
     # Check basic vital parameters mappings
-    assert patient["id"] == "baby_01"
+    assert patient["id"] == "baby_001"
     assert patient["heartRate"] == 142
     assert patient["spO2"] == 97
     assert patient["temperature"] == 36.8

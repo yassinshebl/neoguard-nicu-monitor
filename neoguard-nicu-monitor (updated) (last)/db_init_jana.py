@@ -16,7 +16,7 @@ now = datetime.now(timezone.utc)
 points = [
     # 1. Patient information
     Point("patient_info")
-    .tag("patient_id", "baby_01")
+    .tag("patient_id", "baby_001")
     .field("name", "Baby 01")
     .field("gender", "Female")
     .field("weight_kg", 1.8)
@@ -26,7 +26,7 @@ points = [
 
     # 2. Baby physiological vitals
     Point("physiological_vitals")
-    .tag("patient_id", "baby_01")
+    .tag("patient_id", "baby_001")
     .tag("incubator_id", "incubator_01")
     .field("heart_rate", 145)
     .field("spo2", 96)
@@ -45,7 +45,7 @@ points = [
 
     # 4. Risk scores
     Point("risk_scores")
-    .tag("patient_id", "baby_01")
+    .tag("patient_id", "baby_001")
     .tag("incubator_id", "incubator_01")
     .tag("model_version", "xgboost_v1")
     .field("sepsis_risk", 0.18)
@@ -56,7 +56,7 @@ points = [
 
     # 5. Apnea events
     Point("apnea_events")
-    .tag("patient_id", "baby_01")
+    .tag("patient_id", "baby_001")
     .tag("incubator_id", "incubator_01")
     .field("pause_duration_sec", 0)
     .field("spo2_before", 96)
@@ -67,7 +67,7 @@ points = [
 
     # 6. Actuator logs
     Point("actuator_logs")
-    .tag("patient_id", "baby_01")
+    .tag("patient_id", "baby_001")
     .tag("incubator_id", "incubator_01")
     .field("actuator_type", "vibration_motor")
     .field("action", "off")
@@ -78,7 +78,7 @@ points = [
 
     # 7. Alert history
     Point("alert_history")
-    .tag("patient_id", "baby_01")
+    .tag("patient_id", "baby_001")
     .tag("incubator_id", "incubator_01")
     .field("alert_type", "none")
     .field("severity", "green")
@@ -88,7 +88,7 @@ points = [
 
     # 8. Threshold settings
     Point("threshold_settings")
-    .tag("patient_id", "baby_01")
+    .tag("patient_id", "baby_001")
     .tag("incubator_id", "incubator_01")
     .field("apnea_threshold_sec", 10)
     .field("spo2_low_threshold", 90)
@@ -101,7 +101,7 @@ points = [
     # 9. System status
     Point("system_status")
     .tag("incubator_id", "incubator_01")
-    .field("radar_status", "online")
+    .field("camera_respiration_status", "online")
     .field("ppg_status", "online")
     .field("temperature_sensor_status", "online")
     .field("database_status", "connected")

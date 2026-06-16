@@ -26,13 +26,7 @@ from backend.ml.apnea_detection_service import detect_apnea_live
 from backend.ml import apnea_service, sepsis_service
 from backend.routes.predictions import store_prediction_in_influx
 from backend.routes.apnea_detection import update_latest_detection
-from backend.control.system_state import (
-    prevention_manager,
-    breathing_monitor,
-    thermal_controller,
-    humidity_monitor,
-    sim_state,
-)
+from backend.control import system_state
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +55,8 @@ async def run_system_control_loop(interval_sec: float = 3.0):
 
             # 1. Gather Temperature and Humidity (Simulated or InfluxDB)
             inc_vals = None
-            if sim_state.simulated_temp is not None:
-                temp = sim_state.simulated_temp
+            if system_state.sim_state.simulated_temp is not None:
+                temp = system_state.sim_state.simulated_temp
             else:
                 inc_vals = influx_client.query_latest_incubator_values(patient_id)
                 status = inc_vals.get("data_status", "missing")
@@ -71,8 +65,8 @@ async def run_system_control_loop(interval_sec: float = 3.0):
                 else:
                     temp = inc_vals.get("air_temp")
 
-            if sim_state.simulated_humidity is not None:
-                humidity = sim_state.simulated_humidity
+            if system_state.sim_state.simulated_humidity is not None:
+                humidity = system_state.sim_state.simulated_humidity
             else:
                 if inc_vals is None:
                     inc_vals = influx_client.query_latest_incubator_values(patient_id)
@@ -83,7 +77,7 @@ async def run_system_control_loop(interval_sec: float = 3.0):
                     humidity = inc_vals.get("humidity")
 
             # Check and log stale/missing environment sensors
-            if sim_state.simulated_temp is None and sim_state.simulated_humidity is None:
+            if system_state.sim_state.simulated_temp is None and system_state.sim_state.simulated_humidity is None:
                 if inc_vals is None:
                     inc_vals = influx_client.query_latest_incubator_values(patient_id)
                 status = inc_vals.get("data_status", "missing")
@@ -107,16 +101,16 @@ async def run_system_control_loop(interval_sec: float = 3.0):
             spo2 = vitals.get("spo2")
 
             # 3. Handle Breathing Pause (Simulated or InfluxDB fallback)
-            if sim_state.simulated_apnea:
-                sim_state.simulated_apnea_pause += interval_sec
-                pause = sim_state.simulated_apnea_pause
+            if system_state.sim_state.simulated_apnea:
+                system_state.sim_state.simulated_apnea_pause += interval_sec
+                pause = system_state.sim_state.simulated_apnea_pause
                 # Drop simulated vitals during active apnea to simulate brady/desat (ABH)
                 if hr is not None:
                     hr = max(55.0, hr - 1.5 * pause)
                 if spo2 is not None:
                     spo2 = max(75.0, spo2 - 0.4 * pause)
             else:
-                sim_state.simulated_apnea_pause = 0.0
+                system_state.sim_state.simulated_apnea_pause = 0.0
                 rr = vitals.get("respiration_rate")
                 if rr is not None and rr < 15:
                     pause = 15.0  # Moderate warning pause fallback
@@ -124,8 +118,8 @@ async def run_system_control_loop(interval_sec: float = 3.0):
                     pause = 0.0
 
             # 4. Feed Respiration and Vitals into Breathing Monitor
-            vibrator_is_on = prevention_manager.vibration_active
-            breath_status = breathing_monitor.process_sample(
+            vibrator_is_on = system_state.prevention_manager.vibration_active
+            breath_status = system_state.breathing_monitor.process_sample(
                 timestamp=now,
                 time_since_last_breath_sec=pause,
                 heart_rate=hr,
@@ -174,18 +168,18 @@ async def run_system_control_loop(interval_sec: float = 3.0):
             # 5. Handle Rescue via Detection Service (Fix 4)
             # Detection-driven rescue: use rescue_action_requested from detection service
             if detection_result.get("rescue_action_requested", False):
-                if prevention_manager.state.value not in ("EMERGENCY_STOPPED", "RESCUE_ACTIVE"):
-                    prevention_manager.on_confirmed_apnea()
+                if system_state.prevention_manager.state.value not in ("EMERGENCY_STOPPED", "RESCUE_ACTIVE"):
+                    system_state.prevention_manager.on_confirmed_apnea()
             # Also respect breathing monitor for backward compatibility
             elif breath_status["confirmed_apnea"]:
-                if prevention_manager.state.value not in ("EMERGENCY_STOPPED", "RESCUE_ACTIVE"):
-                    prevention_manager.on_confirmed_apnea()
+                if system_state.prevention_manager.state.value not in ("EMERGENCY_STOPPED", "RESCUE_ACTIVE"):
+                    system_state.prevention_manager.on_confirmed_apnea()
             else:
                 # If not in apnea/emergency, check predictions to trigger SVS
-                if sim_state.simulated_apnea and pause < 10.0:
+                if system_state.sim_state.simulated_apnea and pause < 10.0:
                     # In simulation, trigger high risk immediately
-                    if prevention_manager.state.value == "IDLE":
-                        prevention_manager.on_apnea_prediction(
+                    if system_state.prevention_manager.state.value == "IDLE":
+                        system_state.prevention_manager.on_apnea_prediction(
                             risk_level="high", probability=0.85
                         )
                 else:
@@ -200,7 +194,7 @@ async def run_system_control_loop(interval_sec: float = 3.0):
                                 # Store in InfluxDB for dashboard/history
                                 store_prediction_in_influx(patient_id, apnea_pred, None)
                                 # Feed into prevention state machine
-                                prevention_manager.on_apnea_prediction(
+                                system_state.prevention_manager.on_apnea_prediction(
                                     risk_level=apnea_pred["status"],
                                     probability=apnea_pred["probability"],
                                 )
@@ -212,7 +206,7 @@ async def run_system_control_loop(interval_sec: float = 3.0):
                             logger.debug(f"[SYSTEM-LOOP] Apnea prediction skipped: {e}")
 
             # Tick prevention state machine
-            prevention_manager.tick()
+            system_state.prevention_manager.tick()
 
             # 5b. Fix 6: Scheduled sepsis prediction — ACTUALLY RUN ML inference
             if now - last_sepsis_prediction_time >= cfg.SEPSIS_PREDICTION_INTERVAL_SEC:
@@ -234,7 +228,7 @@ async def run_system_control_loop(interval_sec: float = 3.0):
                     logger.debug(f"[SYSTEM-LOOP] Sepsis prediction update skipped: {e}")
 
             # 6. Run Hysteresis Thermal Control
-            thermal_status = thermal_controller.process_temperature(now, temp)
+            thermal_status = system_state.thermal_controller.process_temperature(now, temp)
             temp_status = thermal_status["temperature_status"]
 
             # Log temperature status changes on transition
@@ -254,7 +248,7 @@ async def run_system_control_loop(interval_sec: float = 3.0):
                 prev_temp_status = temp_status
 
             # 7. Run Humidity Monitor with Humidifier Control
-            humidity_status = humidity_monitor.process_humidity(humidity)
+            humidity_status = system_state.humidity_monitor.process_humidity(humidity)
             hum_status = humidity_status["humidity_status"]
 
             # Log humidity status changes on transition

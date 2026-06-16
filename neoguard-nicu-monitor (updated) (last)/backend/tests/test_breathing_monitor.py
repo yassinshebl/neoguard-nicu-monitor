@@ -11,7 +11,7 @@ from backend.control.breathing_monitor import BreathingMonitor
 def make_config() -> NeoGuardConfig:
     cfg = NeoGuardConfig()
     cfg.CONFIRMED_APNEA_ABSENCE_SEC = 20
-    cfg.RADAR_SETTLING_DELAY_SEC = 2
+    cfg.RESPIRATION_SETTLING_DELAY_SEC = 2
     return cfg
 
 
@@ -34,7 +34,7 @@ def test_normal_breathing():
     assert status["severity"] == "Normal"
     assert status["confirmed_apnea"] is False
     assert status["critical_event"] is False
-    assert status["radar_reliable"] is True
+    assert status["respiration_signal_reliable"] is True
     assert status["motion_artifact_present"] is False
     assert "Continue routine monitoring." in status["reasons"]
 
@@ -159,7 +159,7 @@ def test_motion_artifact_rejection():
         spo2=98.0,
         vibrator_is_on=True,
     )
-    assert status_on["radar_reliable"] is False
+    assert status_on["respiration_signal_reliable"] is False
     assert status_on["motion_artifact_present"] is True
     assert status_on["key_values"]["max_pause_sec"] == 0.0
     assert status_on["detection_class"] == "no_apnea"
@@ -172,7 +172,7 @@ def test_motion_artifact_rejection():
         spo2=98.0,
         vibrator_is_on=False,  # Vibrator turned OFF
     )
-    assert status_settling["radar_reliable"] is False
+    assert status_settling["respiration_signal_reliable"] is False
     assert status_settling["motion_artifact_present"] is True
     assert status_settling["key_values"]["max_pause_sec"] == 0.0
     assert status_settling["detection_class"] == "no_apnea"
@@ -185,7 +185,7 @@ def test_motion_artifact_rejection():
         spo2=98.0,
         vibrator_is_on=False,
     )
-    assert status_stable["radar_reliable"] is True
+    assert status_stable["respiration_signal_reliable"] is True
     assert status_stable["motion_artifact_present"] is False
     # Rolling buffer contains reliable samples now
     assert status_stable["key_values"]["max_pause_sec"] == 25.0
@@ -200,7 +200,7 @@ def test_motion_artifact_rejection():
         spo2=98.0,
         vibrator_is_on=True,
     )
-    assert status_critical["radar_reliable"] is False
+    assert status_critical["respiration_signal_reliable"] is False
     assert status_critical["detection_class"] == "critical_event"
     assert status_critical["confirmed_apnea"] is True
     assert any("Critical bradycardia" in r for r in status_critical["reasons"])

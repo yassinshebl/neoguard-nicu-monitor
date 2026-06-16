@@ -38,10 +38,10 @@ def test_get_latest_vitals_mocked(monkeypatch):
     monkeypatch.setattr(influx_client, "query_latest_incubator_values", mock_latest_incubator_values)
     monkeypatch.setattr(influx_client, "query_sensor_window", mock_sensor_window)
     
-    response = client.get("/api/patients/baby_01/vitals/latest")
+    response = client.get("/api/patients/baby_001/vitals/latest")
     assert response.status_code == 200
     data = response.json()
-    assert data["patient_id"] == "baby_01"
+    assert data["patient_id"] == "baby_001"
     assert data["heart_rate"] == 142.0
     assert data["spo2"] == 97.0
     assert data["incubatorReadings"]["temp"] == 34.0

@@ -50,15 +50,17 @@ class BreathingMonitor:
         if vibrator_is_on:
             self._last_vibrator_on_time = timestamp
 
-        # Determine if radar is reliable
+        # Determine if the camera respiration signal is reliable.
+        # After vibrator is on, the mattress movement can cause marker
+        # motion artifacts; wait RESPIRATION_SETTLING_DELAY_SEC before trusting again.
         is_settling = False
         if self._last_vibrator_on_time is not None:
             time_since_vibrator = timestamp - self._last_vibrator_on_time
-            if 0 <= time_since_vibrator < self._cfg.RADAR_SETTLING_DELAY_SEC:
+            if 0 <= time_since_vibrator < self._cfg.RESPIRATION_SETTLING_DELAY_SEC:
                 is_settling = True
 
-        radar_reliable = not (vibrator_is_on or is_settling)
-        motion_artifact_present = not radar_reliable
+        respiration_signal_reliable = not (vibrator_is_on or is_settling)
+        motion_artifact_present = not respiration_signal_reliable
 
         # Append current sample to buffer
         self._buffer.append({
@@ -66,7 +68,7 @@ class BreathingMonitor:
             "heart_rate": heart_rate,
             "spo2": spo2,
             "time_since_last_breath_sec": time_since_last_breath_sec,
-            "radar_reliable": radar_reliable,
+            "respiration_signal_reliable": respiration_signal_reliable,
         })
 
         # Remove samples older than window size
@@ -77,12 +79,12 @@ class BreathingMonitor:
         reliable_pauses = [
             s["time_since_last_breath_sec"]
             for s in self._buffer
-            if s["radar_reliable"] and s["time_since_last_breath_sec"] is not None
+            if s["respiration_signal_reliable"] and s["time_since_last_breath_sec"] is not None
         ]
 
         current_pause = (
             time_since_last_breath_sec
-            if (radar_reliable and time_since_last_breath_sec is not None)
+            if (respiration_signal_reliable and time_since_last_breath_sec is not None)
             else 0.0
         )
 
@@ -217,6 +219,6 @@ class BreathingMonitor:
             "requires_recheck": requires_recheck,
             "recheck_recommended_after_sec": recheck_recommended_after_sec,
             "escalation_rule": "If apnea persists after action/recheck, escalate to critical_event.",
-            "radar_reliable": radar_reliable,
+            "respiration_signal_reliable": respiration_signal_reliable,
             "motion_artifact_present": motion_artifact_present,
         }

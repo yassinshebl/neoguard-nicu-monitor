@@ -12,7 +12,7 @@ URL = os.getenv("INFLUXDB_URL") or os.getenv("INFLUX_URL") or "http://localhost:
 TOKEN = os.getenv("INFLUXDB_TOKEN") or os.getenv("INFLUX_TOKEN") or ""
 ORG = os.getenv("INFLUXDB_ORG") or os.getenv("INFLUX_ORG") or "NeoGuard"
 BUCKET = os.getenv("INFLUXDB_BUCKET") or os.getenv("INFLUX_BUCKET") or "sensor_data"
-PATIENT_ID = os.getenv("PATIENT_ID", "baby_01")
+PATIENT_ID = os.getenv("PATIENT_ID", "baby_001")
 INCUBATOR_ID = os.getenv("INCUBATOR_ID", "incubator_01")
 WRITE_INTERVAL = int(os.getenv("WRITE_INTERVAL_SECONDS", "5"))
 
