@@ -120,13 +120,16 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
                 <Activity className="text-blue-500" size={18} /> Vital Trend History
               </h3>
             </div>
-            <div className="h-72 w-full">
+            <div className="h-72 w-full min-w-0 min-h-[0px]">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={baby.history.filter(h => h.heartRate != null || h.spO2 != null)}>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                   <XAxis dataKey="time" hide />
                   <YAxis orientation="right" tick={{ fontSize: 10 }} axisLine={false} tickLine={false} />
-                  <Tooltip contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }} />
+                  <Tooltip
+                    formatter={(value: any) => value != null ? Number(value).toFixed(1) : 'No Data'}
+                    contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
+                  />
                   <Line type="monotone" dataKey="heartRate" stroke="#3b82f6" strokeWidth={2} dot={false} connectNulls />
                   <Line type="monotone" dataKey="spO2" stroke="#10b981" strokeWidth={2} dot={false} connectNulls />
                 </LineChart>

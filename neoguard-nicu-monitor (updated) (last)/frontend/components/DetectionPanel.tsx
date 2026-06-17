@@ -122,13 +122,13 @@ const DetectionPanel: React.FC<DetectionPanelProps> = ({ status }) => {
         <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100">
           <div className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Live Pause</div>
           <div className="text-sm font-black text-slate-700 font-mono">
-            {live_pause_sec !== undefined ? `${live_pause_sec.toFixed(1)}s` : '--'}
+            {live_pause_sec != null ? `${live_pause_sec.toFixed(1)}s` : '--'}
           </div>
         </div>
         <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100">
           <div className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Max Window Pause</div>
           <div className="text-sm font-black text-slate-700 font-mono">
-            {window_max_pause_sec !== undefined ? `${window_max_pause_sec.toFixed(1)}s` : '--'}
+            {window_max_pause_sec != null ? `${window_max_pause_sec.toFixed(1)}s` : '--'}
           </div>
         </div>
         <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100">

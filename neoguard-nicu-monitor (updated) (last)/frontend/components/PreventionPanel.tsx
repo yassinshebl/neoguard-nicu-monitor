@@ -171,7 +171,7 @@ const PreventionPanel: React.FC<PreventionPanelProps> = ({ status, onStateChange
             <span>Trigger Risk Level:</span>
             <span className="font-bold text-slate-700 capitalize">{trigger_risk_level}</span>
           </div>
-          {trigger_probability !== null && (
+          {trigger_probability != null && (
             <div className="flex justify-between font-medium">
               <span>Trigger Probability:</span>
               <span className="font-bold text-slate-700">{(trigger_probability * 100).toFixed(0)}%</span>
