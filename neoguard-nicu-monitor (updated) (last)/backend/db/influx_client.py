@@ -34,9 +34,11 @@ def query_latest_sensor_values(patient_id: str) -> dict:
       |> filter(fn: (r) => r._measurement == "physiological_vitals")
       |> filter(fn: (r) => r.patient_id == "{patient_id}")
       |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
+      |> group()
       |> sort(columns: ["_time"], desc: true)
       |> limit(n: 1)
     '''
+
     
     result = {
         "patient_id": patient_id,
@@ -580,9 +582,12 @@ def query_latest_camera_respiration(patient_id: str) -> dict:
       |> filter(fn: (r) => r._measurement == "camera_respiration")
       |> filter(fn: (r) => r.patient_id == "{patient_id}")
       |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
+      |> group()
       |> sort(columns: ["_time"], desc: true)
       |> limit(n: 1)
     '''
+
+
 
     result = {}
     try:
