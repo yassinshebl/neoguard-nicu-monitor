@@ -4,13 +4,13 @@ NeoGuard Central Control System State Singletons
 
 All shared stateful objects (actuator driver, prevention manager,
 breathing monitor, thermal controller, humidity monitor, sepsis advisory,
-Arduino vibration client) are managed here.
+SVS audio vibration controller) are managed here.
 
 DEPLOYMENT ROLE SAFETY
 ----------------------
-On the SERVER, hardware singletons (driver, arduino_client, prevention_manager,
+On the SERVER, hardware singletons (driver, svs_controller, prevention_manager,
 thermal_controller, humidity_monitor) default to safe simulation instances that
-never touch GPIO or serial ports. The full hardware initialization only happens
+never touch GPIO or audio devices. The full hardware initialization only happens
 when initialize_hardware() is explicitly called — which main.py only does when
 DEPLOYMENT_ROLE=raspberry_pi AND ENABLE_CONTROL_LOOP=true.
 
@@ -23,7 +23,7 @@ from typing import Optional, Dict, Any
 from backend import config
 from backend.neoguard_config import cfg
 from backend.actuators.driver import create_actuator_driver, SimulationActuatorDriver
-from backend.actuators.arduino_vibration_client import ArduinoVibrationClient
+from pi_services.svs.audio_svs_controller import AudioSVSController
 from backend.control.apnea_prevention import ApneaPreventionManager
 from backend.control.breathing_monitor import BreathingMonitor
 from backend.control.thermal_controller import ThermalController
@@ -59,9 +59,11 @@ class SystemSimulationState:
 # --------------------------------------------------------------------------
 sim_state = SystemSimulationState()
 
-# Default: safe simulation driver (no GPIO, no serial, just logging)
+# Default: safe simulation driver (no GPIO, just logging)
 driver = SimulationActuatorDriver()
-arduino_client = ArduinoVibrationClient(cfg)  # Safe: SIMULATION_MODE=True on server → log-only
+# Safe by construction: AudioSVSController is a no-op unless SVS_AUDIO_ENABLED=true,
+# which is only set on the Raspberry Pi (.env.pi.example), never on the server.
+svs_controller = AudioSVSController()
 
 # Track whether hardware was initialized
 _hardware_initialized = False
@@ -136,7 +138,7 @@ def handle_prevention_event(event_type: str, details: dict):
 # Create control objects with safe defaults (simulation driver)
 prevention_manager = ApneaPreventionManager(
     driver, cfg,
-    arduino_client=arduino_client,
+    vibration_controller=svs_controller,
     on_event=handle_prevention_event,
 )
 breathing_monitor = BreathingMonitor(cfg)
@@ -150,16 +152,14 @@ def initialize_hardware():
     Replace default simulation singletons with real hardware drivers.
 
     Called ONLY when DEPLOYMENT_ROLE=raspberry_pi AND ENABLE_CONTROL_LOOP=true.
-    This is the only code path that can create a RaspberryPiGPIOActuatorDriver,
-    open an Arduino serial connection (legacy), or start the AudioSVSController.
+    This is the only code path that can create a RaspberryPiGPIOActuatorDriver
+    or start real audio output via AudioSVSController.
 
     Prevention vibration hardware (real deployment):
         Raspberry Pi 5 -> I2S -> 4 x MAX98357A -> 4 x LRA actuators
         Controlled by AudioSVSController (SVS_AUDIO_ENABLED=true in .env.pi)
-
-    Arduino/DRV2605L is retained as a fallback but disabled by default.
     """
-    global driver, arduino_client, prevention_manager, thermal_controller, humidity_monitor, _hardware_initialized
+    global driver, svs_controller, prevention_manager, thermal_controller, humidity_monitor, _hardware_initialized
 
     if _hardware_initialized:
         logger.warning("[SYSTEM-STATE] initialize_hardware() called more than once — skipping")
@@ -170,36 +170,19 @@ def initialize_hardware():
     # Create real actuator driver (GPIO or simulation based on SIMULATION_MODE/GPIO_ENABLED)
     driver = create_actuator_driver(cfg)
 
-    # Arduino client (legacy — disabled unless ARDUINO_SERIAL_ENABLED=true in .env.pi)
-    arduino_client = ArduinoVibrationClient(cfg)
-
-    # AudioSVSController — primary prevention vibration driver on Pi
-    if cfg.SVS_AUDIO_ENABLED:
-        try:
-            from pi_services.svs.audio_svs_controller import AudioSVSController
-            svs_audio = AudioSVSController()
-            logger.info(
-                f"[SYSTEM-STATE] AudioSVSController initialised "
-                f"(device={svs_audio.device_id}, "
-                f"freq=[{svs_audio.freq_min},{svs_audio.freq_max}] Hz)"
-            )
-            # Wire into prevention manager if it supports an audio controller
-            # (ApneaPreventionManager uses arduino_client for vibration commands;
-            #  swap it for the audio controller when SVS_AUDIO_ENABLED=True)
-            arduino_client = svs_audio  # duck-typed: start/stop prevention
-        except Exception as e:
-            logger.error(f"[SYSTEM-STATE] AudioSVSController init failed: {e}")
-            logger.warning("[SYSTEM-STATE] Falling back to Arduino/simulation client.")
-    else:
-        logger.info(
-            "[SYSTEM-STATE] SVS_AUDIO_ENABLED=false — using Arduino client "
-            "(ARDUINO_SERIAL_ENABLED controls whether it opens a real serial port)."
-        )
+    # AudioSVSController — the only prevention/rescue vibration driver on the Pi.
+    # It is a safe no-op internally unless SVS_AUDIO_ENABLED=true.
+    svs_controller = AudioSVSController()
+    logger.info(
+        f"[SYSTEM-STATE] AudioSVSController initialised "
+        f"(enabled={svs_controller.enabled}, device={svs_controller.device_id}, "
+        f"freq=[{svs_controller.freq_min},{svs_controller.freq_max}] Hz)"
+    )
 
     # Rebuild control objects with the real driver
     prevention_manager = ApneaPreventionManager(
         driver, cfg,
-        arduino_client=arduino_client,
+        vibration_controller=svs_controller,
         on_event=handle_prevention_event,
     )
     thermal_controller = ThermalController(driver, cfg)

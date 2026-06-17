@@ -13,8 +13,7 @@ neoguard-nicu-monitor/
 │   ├── config.py                        # InfluxDB connection settings (from .env)
 │   ├── neoguard_config.py               # Central configuration singleton (all thresholds)
 │   ├── actuators/
-│   │   ├── driver.py                    # HAL: SimulationDriver / RaspberryPiGPIODriver
-│   │   └── arduino_vibration_client.py  # Serial USB wrapper for Arduino vibration motors
+│   │   └── driver.py                    # HAL: SimulationDriver / RaspberryPiGPIODriver
 │   ├── control/
 │   │   ├── system_loop.py               # Background control loop (3s tick interval)
 │   │   ├── system_state.py              # Module-level singleton instances
@@ -35,10 +34,11 @@ neoguard-nicu-monitor/
 │   ├── routes/                          # FastAPI REST API endpoints
 │   └── tests/                           # 165 automated tests (pytest)
 ├── frontend/                            # React + Vite + TypeScript dashboard
+├── pi_services/
+│   ├── camera/camera_respiration_service.py  # Camera marker tracking → InfluxDB
+│   └── svs/audio_svs_controller.py           # I2S → 4x MAX98357A → 4x LRA actuators
 ├── sensor_writer_influx.py              # Pi sensor → InfluxDB telemetry stream
-├── data_writer.py                       # PC-side data simulator
-└── arduino/vibration_controller/
-    └── vibration_controller.ino          # Arduino DRV2605L motor firmware
+└── data_writer.py                       # PC-side data simulator
 ```
 
 ---

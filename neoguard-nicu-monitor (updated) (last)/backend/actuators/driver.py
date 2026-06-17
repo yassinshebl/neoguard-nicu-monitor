@@ -241,8 +241,9 @@ class RaspberryPiGPIOActuatorDriver(ActuatorDriver):
             GPIO.setwarnings(False)
 
             # Setup all pins as output
-            # NOTE: Vibration motors are now controlled via Arduino serial,
-            # NOT GPIO. Only heater, fan, humidifier, and buzzer use GPIO.
+            # NOTE: Vibration (prevention + rescue) is controlled via I2S audio
+            # (AudioSVSController -> MAX98357A -> LRA actuators), NOT GPIO.
+            # Only heater, fan, humidifier, and buzzer use GPIO.
             pins = [
                 config.GPIO_PIN_HEATER,
                 config.GPIO_PIN_FAN,
@@ -292,7 +293,8 @@ class RaspberryPiGPIOActuatorDriver(ActuatorDriver):
     def set_vibrators(self, enabled: bool) -> None:
         if enabled != self._vibrators:
             self._vibrators = enabled
-            # Vibration is controlled via Arduino serial interface, not GPIO.
+            # Vibration is controlled via AudioSVSController (I2S), not GPIO.
+            # This flag only tracks state for ActuatorState reporting.
             self._record_change("vibrators", enabled)
 
     def set_heater(self, enabled: bool) -> None:

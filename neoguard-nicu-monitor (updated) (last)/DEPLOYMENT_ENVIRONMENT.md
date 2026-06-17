@@ -75,7 +75,6 @@ DEPLOYMENT_ROLE=raspberry_pi
 ENABLE_CONTROL_LOOP=true
 SIMULATION_MODE=false
 GPIO_ENABLED=true
-ARDUINO_SERIAL_ENABLED=false   # disabled — prevention uses SVS audio
 SVS_AUDIO_ENABLED=true
 SVS_AUDIO_DEVICE_ID=1
 ENABLE_CAMERA_INFLUX=true
@@ -132,7 +131,6 @@ DEPLOYMENT_ROLE=server
 ENABLE_CONTROL_LOOP=false
 SIMULATION_MODE=true
 GPIO_ENABLED=false
-ARDUINO_SERIAL_ENABLED=false
 SVS_AUDIO_ENABLED=false
 ENABLE_CAMERA_INFLUX=false
 ```
@@ -163,7 +161,7 @@ This is enforced by:
 2. **`ENABLE_CONTROL_LOOP=false`** — The background control loop (which drives actuators) never starts.
 3. **`SIMULATION_MODE=true`** — Even if code accidentally reaches the actuator factory, it creates a `SimulationActuatorDriver` that only logs.
 4. **`GPIO_ENABLED=false`** — Double safety: GPIO pins are never accessed.
-5. **`ARDUINO_SERIAL_ENABLED=false`** — No serial port connections are attempted.
+5. **`SVS_AUDIO_ENABLED=false`** — `AudioSVSController` stays in its safe no-op mode; no audio device is opened.
 
 ---
 

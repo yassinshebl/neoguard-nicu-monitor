@@ -9,6 +9,28 @@ from backend.actuators.driver import SimulationActuatorDriver
 from backend.control.apnea_prevention import ApneaPreventionManager, PreventionState
 
 
+class FakeVibrationController:
+    """Spy double for AudioSVSController used to verify call sequencing."""
+
+    def __init__(self):
+        self.calls: list[str] = []
+
+    def start_prevention(self):
+        self.calls.append("start_prevention")
+
+    def stop_prevention(self):
+        self.calls.append("stop_prevention")
+
+    def start_rescue(self):
+        self.calls.append("start_rescue")
+
+    def stop_rescue(self):
+        self.calls.append("stop_rescue")
+
+    def stop_all(self):
+        self.calls.append("stop_all")
+
+
 @pytest.fixture
 def make_manager():
     """Factory fixture for creating managers with configurable fake time."""
@@ -27,6 +49,7 @@ def make_manager():
             setattr(config, k, v)
 
         driver = SimulationActuatorDriver()
+        vibration_controller = FakeVibrationController()
         fake_time = [clock_start]
 
         events = []
@@ -35,6 +58,7 @@ def make_manager():
 
         manager = ApneaPreventionManager(
             driver, config,
+            vibration_controller=vibration_controller,
             clock=lambda: fake_time[0],
             on_event=on_event,
         )
@@ -133,6 +157,31 @@ class TestSVSSession:
         fake_time[0] = 900.0  # 600 + 300
         mgr.tick()
         assert mgr.state == PreventionState.IDLE
+
+
+class TestVibrationControllerWiring:
+    """Test that the prevention manager drives the AudioSVSController interface."""
+
+    def test_svs_session_calls_start_prevention(self, make_manager):
+        mgr, _, _, _ = make_manager()
+        mgr.on_apnea_prediction("high", 0.85)
+        assert "start_prevention" in mgr._vibration_controller.calls
+
+    def test_confirmed_apnea_calls_start_rescue(self, make_manager):
+        mgr, _, _, _ = make_manager()
+        mgr.on_confirmed_apnea()
+        assert "start_rescue" in mgr._vibration_controller.calls
+
+    def test_rescue_completion_calls_stop_rescue(self, make_manager):
+        mgr, _, fake_time, _ = make_manager()
+        mgr.on_confirmed_apnea()
+        fake_time[0] = 20.0
+        mgr.tick()
+        assert "stop_rescue" in mgr._vibration_controller.calls
+
+    def test_init_calls_stop_all(self, make_manager):
+        mgr, _, _, _ = make_manager()
+        assert "stop_all" in mgr._vibration_controller.calls
 
 
 class TestRescueVibration:

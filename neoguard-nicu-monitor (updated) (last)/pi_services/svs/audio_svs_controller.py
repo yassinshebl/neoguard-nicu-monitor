@@ -30,8 +30,16 @@ Environment variables:
     SVS_AUDIO_DEVICE_ID   int         (sounddevice device index, default 1)
     SVS_FREQ_MIN          float       (min vibration frequency Hz, default 140)
     SVS_FREQ_MAX          float       (max vibration frequency Hz, default 170)
-    SVS_AMP_MIN           float       (min amplitude 0–1, default 0.08)
-    SVS_AMP_MAX           float       (max amplitude 0–1, default 0.16)
+    SVS_AMP_MIN            float       (min amplitude 0–1, default 0.08)
+    SVS_AMP_MAX            float       (max amplitude 0–1, default 0.16)
+
+Rescue mode (FUTURE WORK NOTE):
+    The current hardware only has the 4 shared prevention LRA channels — there
+    is no physically separate "termination" actuator. Until separate enable
+    hardware is added, start_rescue() reuses the same 4 prevention LRAs with a
+    stronger amplitude and a fixed rescue duration. This is an intentional,
+    documented simplification (Option A), not a hardware limitation we are
+    silently hiding.
 """
 
 import os
@@ -72,6 +80,11 @@ _SAMPLE_RATE = 44100       # Hz — standard audio sample rate
 _CHUNK_SEC = 0.05          # seconds per stochastic chunk (50 ms)
 _CHUNK_SAMPLES = int(_SAMPLE_RATE * _CHUNK_SEC)
 
+# Rescue reuses the 4 prevention LRAs at a stronger amplitude (Option A — see
+# module docstring). There is no separate rescue actuator on this hardware.
+_RESCUE_AMP_MULTIPLIER = 2.0
+_RESCUE_AMP_CEILING = 1.0
+
 
 class AudioSVSController:
     """
@@ -91,6 +104,7 @@ class AudioSVSController:
         self.amp_max: float = _env_float("SVS_AMP_MAX", 0.16)
 
         self._running: bool = False
+        self._mode: str | None = None  # "prevention" | "rescue"
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
 
@@ -108,45 +122,42 @@ class AudioSVSController:
 
     def start_prevention(self):
         """Start continuous stochastic vibration output on all LRA channels."""
-        if not self.enabled:
-            logger.info("[SVS-AUDIO] start_prevention() called but SVS_AUDIO_ENABLED=false — skipping.")
-            return
-
-        with self._lock:
-            if self._running:
-                logger.warning("[SVS-AUDIO] Already running, ignoring start_prevention().")
-                return
-            self._running = True
-
-        self._thread = threading.Thread(
-            target=self._audio_thread, daemon=True, name="svs-audio"
-        )
-        self._thread.start()
-        logger.info(
-            f"[SVS-AUDIO] Prevention started — device={self.device_id}, "
-            f"freq=[{self.freq_min},{self.freq_max}] Hz, "
-            f"amp=[{self.amp_min},{self.amp_max}]"
-        )
+        self._start("prevention")
 
     def stop_prevention(self):
-        """Stop the vibration output cleanly."""
-        with self._lock:
-            if not self._running:
-                return
-            self._running = False
+        """Stop the vibration output cleanly, if currently in prevention mode."""
+        self._stop(expected_mode="prevention")
 
-        if self._thread is not None:
-            self._thread.join(timeout=2.0)
-            self._thread = None
+    def start_rescue(self):
+        """
+        Start rescue vibration (confirmed-apnea response).
 
-        logger.info("[SVS-AUDIO] Prevention stopped.")
+        Reuses the 4 prevention LRAs at a stronger amplitude profile — see
+        the module docstring's "Rescue mode" note for why there is no
+        separate termination actuator yet.
+        """
+        self._start("rescue")
+
+    def stop_rescue(self):
+        """Stop rescue vibration, if currently in rescue mode."""
+        self._stop(expected_mode="rescue")
+
+    def stop_all(self):
+        """Emergency stop: halt vibration output regardless of current mode."""
+        self._stop(expected_mode=None)
+
+    def shutdown(self):
+        """Safe shutdown: stop any active output. Idempotent."""
+        logger.info("[SVS-AUDIO] Shutdown requested")
+        self.stop_all()
+        logger.info("[SVS-AUDIO] Shutdown complete")
 
     def is_running(self) -> bool:
-        """Return True if vibration output is currently active."""
+        """Return True if vibration output is currently active (any mode)."""
         return self._running
 
     def set_amplitude_range(self, amp_min: float, amp_max: float):
-        """Update the amplitude range at runtime (takes effect on next chunk)."""
+        """Update the prevention amplitude range at runtime (takes effect on next chunk)."""
         self.amp_min = float(amp_min)
         self.amp_max = float(amp_max)
         logger.info(f"[SVS-AUDIO] Amplitude range updated: [{self.amp_min}, {self.amp_max}]")
@@ -157,6 +168,57 @@ class AudioSVSController:
         self.freq_max = float(freq_max)
         logger.info(f"[SVS-AUDIO] Frequency range updated: [{self.freq_min}, {self.freq_max}] Hz")
 
+    # ── Internal start/stop ──────────────────────────────────────────────────
+
+    def _start(self, mode: str):
+        if not self.enabled:
+            logger.info(f"[SVS-AUDIO] start_{mode}() called but SVS_AUDIO_ENABLED=false — skipping.")
+            return
+
+        with self._lock:
+            if self._running:
+                logger.warning(f"[SVS-AUDIO] Already running (mode={self._mode}), ignoring start_{mode}().")
+                return
+            self._running = True
+            self._mode = mode
+
+        self._thread = threading.Thread(
+            target=self._audio_thread, daemon=True, name="svs-audio"
+        )
+        self._thread.start()
+
+        amp_min, amp_max = self._amplitude_range_for(mode)
+        logger.info(
+            f"[SVS-AUDIO] {mode.capitalize()} started — device={self.device_id}, "
+            f"freq=[{self.freq_min},{self.freq_max}] Hz, "
+            f"amp=[{amp_min},{amp_max}]"
+        )
+
+    def _stop(self, expected_mode: str | None):
+        with self._lock:
+            if not self._running:
+                return
+            if expected_mode is not None and self._mode != expected_mode:
+                # Not running in the mode being stopped (e.g. stop_rescue()
+                # while in prevention mode) — no-op, matches Arduino semantics.
+                return
+            self._running = False
+
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+            self._thread = None
+
+        logger.info(f"[SVS-AUDIO] {(expected_mode or self._mode or 'output').capitalize()} stopped.")
+        self._mode = None
+
+    def _amplitude_range_for(self, mode: str) -> tuple[float, float]:
+        """Return the (amp_min, amp_max) waveform range for the given mode."""
+        if mode == "rescue":
+            amp_min = min(self.amp_min * _RESCUE_AMP_MULTIPLIER, _RESCUE_AMP_CEILING)
+            amp_max = min(self.amp_max * _RESCUE_AMP_MULTIPLIER, _RESCUE_AMP_CEILING)
+            return amp_min, amp_max
+        return self.amp_min, self.amp_max
+
     # ── Internal audio thread ─────────────────────────────────────────────────
 
     def _audio_thread(self):
@@ -166,6 +228,7 @@ class AudioSVSController:
         Generates short stochastic sinusoidal chunks and writes them to
         the sounddevice output stream.  Frequency and amplitude are
         randomised each chunk to produce naturalistic SVS stimulation.
+        The amplitude range depends on the active mode (prevention vs rescue).
         """
         try:
             import sounddevice as sd
@@ -196,9 +259,11 @@ class AudioSVSController:
 
         try:
             while self._running:
+                amp_min, amp_max = self._amplitude_range_for(self._mode or "prevention")
+
                 # Randomise frequency and amplitude for each chunk
                 freq = random.uniform(self.freq_min, self.freq_max)
-                amp = random.uniform(self.amp_min, self.amp_max)
+                amp = random.uniform(amp_min, amp_max)
 
                 # Generate sinusoidal chunk with phase continuity (avoids clicks)
                 chunk = amp * np.sin(
@@ -235,6 +300,7 @@ class AudioSVSController:
         return {
             "svs_audio_enabled": self.enabled,
             "running": self._running,
+            "mode": self._mode,
             "device_id": self.device_id,
             "freq_min": self.freq_min,
             "freq_max": self.freq_max,

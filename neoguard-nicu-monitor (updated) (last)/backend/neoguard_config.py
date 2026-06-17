@@ -76,7 +76,7 @@ class NeoGuardConfig:
     # ------------------------------------------------------------------
     # Determines which machine this backend is running on.
     # "server"       → API/dashboard only, NO hardware access (default, safe)
-    # "raspberry_pi" → Full hardware control (sensors, GPIO, Arduino, actuators)
+    # "raspberry_pi" → Full hardware control (sensors, GPIO, SVS audio, actuators)
     DEPLOYMENT_ROLE: str = field(
         default_factory=lambda: _env_str("DEPLOYMENT_ROLE", "server")
     )
@@ -100,22 +100,6 @@ class NeoGuardConfig:
     # Requires RPi.GPIO on the Raspberry Pi.
     GPIO_ENABLED: bool = field(
         default_factory=lambda: _env_bool("GPIO_ENABLED", False)
-    )
-
-    # ------------------------------------------------------------------
-    # Arduino Serial Vibration Motor Interface (legacy — disabled)
-    # ------------------------------------------------------------------
-    # Arduino + DRV2605L is NOT used in the current hardware setup.
-    # Prevention vibration is handled by AudioSVSController (MAX98357A + LRA).
-    # These fields are retained for backward compatibility only.
-    ARDUINO_SERIAL_ENABLED: bool = field(
-        default_factory=lambda: _env_bool("ARDUINO_SERIAL_ENABLED", False)
-    )
-    ARDUINO_SERIAL_PORT: str = field(
-        default_factory=lambda: _env_str("ARDUINO_SERIAL_PORT", "/dev/ttyACM0")
-    )
-    ARDUINO_BAUD_RATE: int = field(
-        default_factory=lambda: _env_int("ARDUINO_BAUD_RATE", 115200)
     )
 
     # ------------------------------------------------------------------
@@ -215,10 +199,7 @@ class NeoGuardConfig:
     # Seconds to wait after vibrator OFF before trusting the camera respiration
     # signal, because mattress vibration can cause marker motion artifacts.
     RESPIRATION_SETTLING_DELAY_SEC: int = field(
-        default_factory=lambda: _env_int(
-            "RESPIRATION_SETTLING_DELAY_SEC",
-            _env_int("RADAR_SETTLING_DELAY_SEC", 2),  # legacy env fallback
-        )
+        default_factory=lambda: _env_int("RESPIRATION_SETTLING_DELAY_SEC", 2)
     )
 
     # ------------------------------------------------------------------
@@ -307,9 +288,8 @@ class NeoGuardConfig:
     # Only used when GPIO_ENABLED=True and SIMULATION_MODE=False.
     # Change these to match your physical wiring.
     #
-    # NOTE: Vibration motors are controlled via Arduino serial, NOT GPIO.
-    # The old GPIO_PIN_VIBRATOR is retained for backward compatibility
-    # but is NOT used in the active vibration control path.
+    # NOTE: Vibration (prevention + rescue) is controlled via I2S audio
+    # (AudioSVSController -> MAX98357A -> LRA actuators), NOT GPIO.
     GPIO_PIN_HEATER: int = field(
         default_factory=lambda: _env_int("GPIO_PIN_HEATER", 12)
     )

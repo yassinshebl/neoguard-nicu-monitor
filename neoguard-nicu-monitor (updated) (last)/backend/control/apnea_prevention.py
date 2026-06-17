@@ -63,7 +63,10 @@ class ApneaPreventionManager:
     Args:
         actuator_driver: An ActuatorDriver instance (simulation or real).
         config: NeoGuardConfig instance.
-        arduino_client: Optional ArduinoVibrationClient for serial motors.
+        vibration_controller: Optional AudioSVSController (or compatible
+            duck-typed object exposing start_prevention/stop_prevention/
+            start_rescue/stop_rescue/stop_all) driving the MAX98357A + LRA
+            mattress actuators.
         clock: A callable that returns the current time as a float
                (seconds since epoch). Defaults to time.time.
         on_event: Optional callback for logging events. Called with
@@ -74,7 +77,7 @@ class ApneaPreventionManager:
         self,
         actuator_driver,
         config,
-        arduino_client=None,
+        vibration_controller=None,
         clock: Optional[Callable[[], float]] = None,
         on_event: Optional[Callable] = None,
     ):
@@ -82,7 +85,7 @@ class ApneaPreventionManager:
 
         self._driver = actuator_driver
         self._cfg = config
-        self._arduino = arduino_client
+        self._vibration_controller = vibration_controller
         self._clock = clock or _time.time
         self._on_event = on_event
 
@@ -109,8 +112,8 @@ class ApneaPreventionManager:
 
         # Ensure motors are OFF at init
         self._driver.set_vibrators(False)
-        if self._arduino:
-            self._arduino.stop_all()
+        if self._vibration_controller:
+            self._vibration_controller.stop_all()
 
     # ------------------------------------------------------------------
     # Public API
@@ -326,8 +329,8 @@ class ApneaPreventionManager:
         # Start first vibration ON cycle
         self._svs_vibration_active = True
         self._driver.set_vibrators(True)
-        if self._arduino:
-            self._arduino.svs_start()
+        if self._vibration_controller:
+            self._vibration_controller.start_prevention()
         self._emit_event("SVS_VIBRATION_ON", {})
 
     def _tick_svs_session(self, now: float) -> None:
@@ -350,14 +353,14 @@ class ApneaPreventionManager:
         if should_be_on and not self._svs_vibration_active:
             self._svs_vibration_active = True
             self._driver.set_vibrators(True)
-            if self._arduino:
-                self._arduino.svs_start()
+            if self._vibration_controller:
+                self._vibration_controller.start_prevention()
             self._emit_event("SVS_VIBRATION_ON", {})
         elif not should_be_on and self._svs_vibration_active:
             self._svs_vibration_active = False
             self._driver.set_vibrators(False)
-            if self._arduino:
-                self._arduino.svs_stop()
+            if self._vibration_controller:
+                self._vibration_controller.stop_prevention()
             self._emit_event("SVS_VIBRATION_OFF", {})
 
     def _complete_svs_session(self) -> None:
@@ -383,8 +386,8 @@ class ApneaPreventionManager:
         """Stop SVS vibration and reset SVS state vars."""
         self._svs_vibration_active = False
         self._driver.set_vibrators(False)
-        if self._arduino:
-            self._arduino.svs_stop()
+        if self._vibration_controller:
+            self._vibration_controller.stop_prevention()
         self._svs_start_time = None
         self._svs_end_time = None
 
@@ -415,8 +418,8 @@ class ApneaPreventionManager:
 
         # Activate rescue motor
         self._driver.set_vibrators(True)
-        if self._arduino:
-            self._arduino.rescue_start()
+        if self._vibration_controller:
+            self._vibration_controller.start_rescue()
 
         logger.warning(
             f"[PREVENTION] RESCUE vibration STARTED "
@@ -449,8 +452,8 @@ class ApneaPreventionManager:
         """Stop rescue vibration and reset rescue state vars."""
         self._rescue_active = False
         self._driver.set_vibrators(False)
-        if self._arduino:
-            self._arduino.rescue_stop()
+        if self._vibration_controller:
+            self._vibration_controller.stop_rescue()
         self._rescue_start_time = None
         self._rescue_end_time = None
 

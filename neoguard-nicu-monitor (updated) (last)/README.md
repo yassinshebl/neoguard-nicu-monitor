@@ -9,11 +9,11 @@ Welcome to **NeoGuard**, an integrated physical neonatal ICU patient telemetry m
 - **Rule-Based Apnea Detection (v3)**: Real-time classification of breathing patterns into 5 severity levels: `no_apnea`, `warning_pause`, `cardiorespiratory_warning`, `apnea_event`, and `critical_event`. Outputs `rescue_action_requested` to trigger physical rescue vibration, `is_actionable` for dashboard alerts, and `data_quality` metrics.
 - **ML Apnea Prediction (Random Forest)**: Runs every 60 seconds on a 7.5-minute feature window. Predicts future apnea risk (`Low`/`Medium`/`High`) and triggers preventive SVS mattress vibration when elevated.
 - **ML Sepsis Prediction (Ridge Regression)**: Runs every 300 seconds on a 6-hour feature window. Outputs physiological deterioration percentage, risk level (`Low`/`Moderate`/`High`/`Critical`), and clinical recommendations.
-- **SVS Prevention Vibration State Machine**: When ML predicts medium/high apnea risk, starts a 10-minute SVS session on 4 mattress motors (stochastic ON/OFF pattern via Arduino). Includes 5-minute cooldown. Does NOT restart on repeated predictions.
-- **Rescue Vibration (Priority Override)**: When confirmed apnea is detected by the rule engine, any active SVS session is immediately cancelled and a single rescue motor activates for 20 seconds. Priority: Detection ALWAYS overrides Prediction.
+- **SVS Prevention Vibration State Machine**: When ML predicts medium/high apnea risk, starts a 10-minute SVS session on 4 mattress LRA actuators (stochastic ON/OFF pattern via I2S audio). Includes 5-minute cooldown. Does NOT restart on repeated predictions.
+- **Rescue Vibration (Priority Override)**: When confirmed apnea is detected by the rule engine, any active SVS session is immediately cancelled and rescue vibration activates (same 4 LRAs, stronger amplitude) for 20 seconds. Priority: Detection ALWAYS overrides Prediction.
 - **Hysteresis Thermal Controller**: Controls heater (`GPIO 12`) and fan (`GPIO 17`) using hysteresis deadband logic (ON below 36.2°C, OFF above 36.7°C). Fan continues running 30s after heater shutdown to dissipate residual heat. Safety buzzer (`GPIO 23`) sounds on critical temperatures.
 - **Humidity Monitor & Humidifier Control**: Controls humidifier relay (`GPIO 27`) using hysteresis (ON below 40% RH, OFF above 60% RH). Dashboard warnings at 70%+.
-- **Arduino Vibration Controller**: Pi communicates with Arduino Uno via serial USB. Arduino drives 5x DRV2605L haptic motors through a TCA9548A I2C multiplexer. Supports `SVS_START`, `RESCUE_START`, `STOP_ALL` commands.
+- **Audio SVS Vibration Controller**: Raspberry Pi 5 drives 4x MAX98357A I2S audio amplifiers, each powering one LRA prevention actuator in the mattress. `AudioSVSController` generates a stochastic sine waveform (randomised frequency 140–170 Hz, amplitude 0.08–0.16) via `sounddevice`. No Arduino is involved.
 - **InfluxDB System Event Logging**: All state transitions, detection events, actuator changes, prediction results, and clinical alarms are persisted to InfluxDB time-series measurements.
 - **Read-Only GET Endpoints**: All GET API endpoints are strictly read-only — they never trigger actuator state changes. Actuator control is exclusive to the background system loop.
 - **No Fake Default Sensor Values**: When InfluxDB returns no data, the API propagates `null` values to the frontend instead of masking failures with hardcoded defaults. The dashboard handles "No data" states gracefully.
@@ -30,8 +30,7 @@ neoguard-nicu-monitor/
 │   ├── config.py                        # InfluxDB connection config
 │   ├── neoguard_config.py               # Central configuration (all thresholds)
 │   ├── actuators/
-│   │   ├── driver.py                    # HAL: SimulationDriver / RaspberryPiGPIODriver
-│   │   └── arduino_vibration_client.py  # Serial USB client for Arduino motors
+│   │   └── driver.py                    # HAL: SimulationDriver / RaspberryPiGPIODriver
 │   ├── control/
 │   │   ├── system_loop.py               # Background control loop (3s interval)
 │   │   ├── system_state.py              # Singleton state instances
@@ -67,15 +66,16 @@ neoguard-nicu-monitor/
 │   │   ├── HumidityPanel.tsx            # Humidity + humidifier card
 │   │   └── ...                          # ThermalPanel, EventLog, SimulationPanel
 │   └── services/api.ts                  # Frontend API integration
+├── pi_services/
+│   ├── camera/camera_respiration_service.py  # Camera marker tracking → InfluxDB
+│   └── svs/audio_svs_controller.py           # I2S → 4x MAX98357A → 4x LRA actuators
 ├── sensor_writer_influx.py              # Pi sensor → InfluxDB stream
 ├── data_writer.py                       # Local PC data simulator
-├── docs/
-│   ├── run_local.md                     # Local PC development guide
-│   ├── run_raspberry_pi.md              # Full hardware deployment guide
-│   ├── integration_audit.md             # Architecture reference
-│   └── server_deployment_log.md         # Cloud deployment log
-└── arduino/vibration_controller/
-    └── vibration_controller.ino          # Arduino DRV2605L motor firmware
+└── docs/
+    ├── run_local.md                     # Local PC development guide
+    ├── run_raspberry_pi.md              # Full hardware deployment guide
+    ├── integration_audit.md             # Architecture reference
+    └── server_deployment_log.md         # Cloud deployment log
 ```
 
 ---
@@ -85,7 +85,7 @@ neoguard-nicu-monitor/
 | Guide | Description |
 |:------|:------------|
 | 💻 [**Local PC Development Setup**](docs/run_local.md) | InfluxDB setup, data simulation, FastAPI backend, React dashboard |
-| 🍓 [**Raspberry Pi Hardware Deployment**](docs/run_raspberry_pi.md) | Full wiring, GPIO config, Arduino serial, sensor streaming, systemd services |
+| 🍓 [**Raspberry Pi Hardware Deployment**](docs/run_raspberry_pi.md) | Full wiring, GPIO config, I2S/MAX98357A audio SVS, sensor streaming, systemd services |
 | 🌐 [**Server Deployment Log**](docs/server_deployment_log.md) | DigitalOcean cloud deployment configuration |
 | 📋 [**Integration Audit**](docs/integration_audit.md) | InfluxDB schema, ML model specs, API contract |
 

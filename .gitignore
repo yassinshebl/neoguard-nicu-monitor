@@ -1,3 +1,23 @@
+# Environment configurations (never commit real secrets/tokens)
 .env
 .env.local
+.env.pi
+.env.server
+
+# Misc archives
 camera.zip
+
+# Python cache & compiled binaries (should never be tracked anywhere in the repo)
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Stale / superseded draft files (superseded by neoguard-nicu-monitor (updated) (last)/)
+sht31_max30102_influx (1).py
+camera_tmp_*.py
+apnea_detection_extracted/
+
+# Outdated standalone docs superseded by per-project docs
+PROJECT_FULL_DOCUMENTATION_UPDATED.md
+system_logic.md

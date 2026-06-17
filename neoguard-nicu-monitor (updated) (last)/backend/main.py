@@ -32,7 +32,7 @@ async def lifespan(app: FastAPI):
     FastAPI lifespan handler.
 
     On Raspberry Pi (DEPLOYMENT_ROLE=raspberry_pi + ENABLE_CONTROL_LOOP=true):
-      - Initializes real hardware drivers (GPIO, Arduino serial)
+      - Initializes real hardware drivers (GPIO, SVS audio via AudioSVSController)
       - Starts the background control loop
 
     On Server (DEPLOYMENT_ROLE=server):
@@ -81,7 +81,7 @@ async def lifespan(app: FastAPI):
     from backend.control import system_state as _ss
     if _ss.is_hardware_initialized():
         _ss.driver.shutdown()
-        _ss.arduino_client.shutdown()
+        _ss.svs_controller.shutdown()
         logger.info("[SHUTDOWN] Hardware drivers shut down safely")
     else:
         logger.info("[SHUTDOWN] No hardware to shut down (server mode)")

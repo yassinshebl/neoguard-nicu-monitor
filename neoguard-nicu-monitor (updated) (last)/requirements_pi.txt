@@ -39,6 +39,5 @@ opencv-python                    # OpenCV for marker tracking (webcam fallback)
 #   sudo apt install -y portaudio19-dev
 sounddevice                      # I2S audio output to MAX98357A amplifiers
 
-# ── HTTP / serial (optional integration) ─────────────────────────────────────
+# ── HTTP ──────────────────────────────────────────────────────────────────────
 requests
-pyserial                         # Legacy Arduino serial (disabled by default)

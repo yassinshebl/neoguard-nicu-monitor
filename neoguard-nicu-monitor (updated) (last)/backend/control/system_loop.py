@@ -100,7 +100,7 @@ async def run_system_control_loop(interval_sec: float = 3.0):
             hr = vitals.get("heart_rate")
             spo2 = vitals.get("spo2")
 
-            # 3. Handle Breathing Pause (Simulated or InfluxDB fallback)
+            # 3. Handle Breathing Pause (Simulated or camera respiration)
             if system_state.sim_state.simulated_apnea:
                 system_state.sim_state.simulated_apnea_pause += interval_sec
                 pause = system_state.sim_state.simulated_apnea_pause
@@ -111,11 +111,23 @@ async def run_system_control_loop(interval_sec: float = 3.0):
                     spo2 = max(75.0, spo2 - 0.4 * pause)
             else:
                 system_state.sim_state.simulated_apnea_pause = 0.0
-                rr = vitals.get("respiration_rate")
-                if rr is not None and rr < 15:
-                    pause = 15.0  # Moderate warning pause fallback
-                else:
+
+                # Camera respiration is the source of truth for apnea pause
+                # duration. Do NOT infer a pause from a low respiration_rate
+                # alone — that conflates "breathing slowly" with "not breathing".
+                camera_breathing_detected = vitals.get("breathing_detected")
+                if camera_breathing_detected is None:
+                    logger.warning(
+                        "[SYSTEM-LOOP] camera_respiration_missing — no camera "
+                        "respiration data available for this cycle. Apnea pause "
+                        "cannot be reliably determined from camera data; "
+                        "defaulting pause to 0.0."
+                    )
                     pause = 0.0
+                else:
+                    camera_live_pause = vitals.get("time_since_last_breath_sec") or 0.0
+                    camera_max_pause = vitals.get("max_pause_sec") or 0.0
+                    pause = max(camera_live_pause, camera_max_pause)
 
             # 4. Feed Respiration and Vitals into Breathing Monitor
             vibrator_is_on = system_state.prevention_manager.vibration_active

@@ -230,23 +230,10 @@ class TestServerModeNeverInitializesHardware:
             if env_backup is not None:
                 os.environ["SVS_AUDIO_ENABLED"] = env_backup
 
-    def test_neoguard_config_arduino_disabled_by_default(self):
-        """Arduino serial must default to False (server-safe)."""
-        from backend.neoguard_config import NeoGuardConfig
-        import os
-        env_backup = os.environ.pop("ARDUINO_SERIAL_ENABLED", None)
-        try:
-            cfg = NeoGuardConfig()
-            assert cfg.ARDUINO_SERIAL_ENABLED is False
-        finally:
-            if env_backup is not None:
-                os.environ["ARDUINO_SERIAL_ENABLED"] = env_backup
-
     def test_respiration_settling_delay_default(self):
         """RESPIRATION_SETTLING_DELAY_SEC must default to 2."""
         from backend.neoguard_config import NeoGuardConfig
         import os
-        for key in ("RESPIRATION_SETTLING_DELAY_SEC", "RADAR_SETTLING_DELAY_SEC"):
-            os.environ.pop(key, None)
+        os.environ.pop("RESPIRATION_SETTLING_DELAY_SEC", None)
         cfg = NeoGuardConfig()
         assert cfg.RESPIRATION_SETTLING_DELAY_SEC == 2
