@@ -1,5 +1,8 @@
 # NeoGuard Raspberry Pi Dependencies
 # ====================================
+# Activate virtual environment:
+#   source ~/nicu_sensor_pi/sensor_env/bin/activate
+#
 # Install with:
 #   pip install -r requirements_pi.txt
 #
