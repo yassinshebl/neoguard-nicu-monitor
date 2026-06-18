@@ -7,13 +7,18 @@ interface DetectionPanelProps {
 }
 
 const DetectionPanel: React.FC<DetectionPanelProps> = ({ status }) => {
-  if (!status || !status.detection_class) {
+  if (!status || !status.detection_class || status.detection_class === 'no_data') {
     return (
       <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm">
         <h3 className="font-bold text-slate-800 flex items-center gap-2 mb-2">
           <Eye className="text-slate-400" size={18} /> Live Apnea Detection
         </h3>
-        <p className="text-xs text-slate-400 font-medium">Detection status unavailable.</p>
+        <span className="inline-block px-2.5 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-slate-100 text-slate-400 border border-slate-200 mb-2">
+          No Data
+        </span>
+        <p className="text-xs text-slate-400 font-medium">
+          {status?.recommended_action || 'No detection data available yet.'}
+        </p>
       </div>
     );
   }

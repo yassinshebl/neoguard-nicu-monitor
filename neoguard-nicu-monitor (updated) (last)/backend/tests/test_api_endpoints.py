@@ -139,9 +139,13 @@ def test_system_status_endpoint(
 @patch("backend.control.system_state.log_system_event")
 def test_prevention_acknowledge(mock_log_state, mock_log_route):
     """Verify that acknowledging prevention alarm logs the event and updates the state machine."""
-    # Force state machine into emergency stopped
+    # Force state machine into emergency stopped by actually completing a
+    # termination burst (on_rescue_recheck is now idempotent and only
+    # transitions when called while genuinely EMERGENCY_STOPPED — see Part 2
+    # auto-recovery fix in apnea_prevention.py).
     prevention_manager.on_confirmed_apnea()
-    prevention_manager.on_rescue_recheck(False)
+    prevention_manager._rescue_end_time = prevention_manager._clock()
+    prevention_manager.tick()
     assert prevention_manager.state == "EMERGENCY_STOPPED"
 
     resp = client.post("/api/prevention/acknowledge")

@@ -301,6 +301,51 @@ class TestRescueRecheck:
         mgr.on_rescue_recheck(breathing_restored=False)
         assert mgr.state == PreventionState.EMERGENCY_STOPPED
 
+    def test_repeated_not_restored_does_not_spam_events(self, make_manager):
+        """on_rescue_recheck(False) must not re-emit on every poll while still apneic."""
+        mgr, _, fake_time, events = make_manager()
+        mgr.on_confirmed_apnea()
+
+        fake_time[0] = 20.0
+        mgr.tick()  # termination completes -> EMERGENCY_STOPPED
+
+        mgr.on_rescue_recheck(breathing_restored=False)
+        mgr.on_rescue_recheck(breathing_restored=False)
+        mgr.on_rescue_recheck(breathing_restored=False)
+
+        not_restored_count = sum(1 for e in events if e[0] == "RESCUE_BREATHING_NOT_RESTORED")
+        assert not_restored_count == 1
+        assert mgr.state == PreventionState.EMERGENCY_STOPPED
+
+    def test_automatic_recovery_then_second_apnea_triggers_termination_again(self, make_manager):
+        """
+        Full Part 2 acceptance scenario:
+        confirmed apnea -> termination -> EMERGENCY_STOPPED -> auto IDLE once
+        breathing is restored (no manual acknowledge) -> a second confirmed
+        apnea event must trigger termination again.
+        """
+        mgr, _, fake_time, _ = make_manager()
+
+        # First apnea event
+        mgr.on_confirmed_apnea()
+        assert mgr.state == PreventionState.RESCUE_ACTIVE
+
+        fake_time[0] = 20.0
+        mgr.tick()  # termination duration expires -> EMERGENCY_STOPPED
+        assert mgr.state == PreventionState.EMERGENCY_STOPPED
+
+        # Automatic recheck: breathing has resumed -> auto IDLE, no manual ack
+        mgr.on_rescue_recheck(breathing_restored=True)
+        assert mgr.state == PreventionState.IDLE
+        assert "start_termination" in mgr._termination_controller.calls
+
+        # Second apnea event after recovery must trigger termination again
+        mgr._termination_controller.calls.clear()
+        fake_time[0] = 100.0
+        mgr.on_confirmed_apnea()
+        assert mgr.state == PreventionState.RESCUE_ACTIVE
+        assert "start_termination" in mgr._termination_controller.calls
+
     def test_acknowledge_emergency_returns_to_idle(self, make_manager):
         mgr, _, fake_time, _ = make_manager()
         mgr.on_confirmed_apnea()

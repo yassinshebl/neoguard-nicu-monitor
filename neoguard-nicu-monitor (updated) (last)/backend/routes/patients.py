@@ -89,13 +89,15 @@ def get_patients():
                 ml_data["apnea"] = {
                     "prediction": preds["apnea"]["prediction"],
                     "probability": preds["apnea"]["probability"],
-                    "status": preds["apnea"]["status"]
+                    "status": preds["apnea"]["status"],
+                    "timestamp": preds["apnea"].get("timestamp")
                 }
             if preds.get("sepsis") and preds["sepsis"].get("success"):
                 ml_data["sepsis"] = {
                     "score": preds["sepsis"]["physiological_deterioration_score"],
                     "percentage": preds["sepsis"]["physiological_deterioration_percentage"],
-                    "risk_level": preds["sepsis"]["risk_level"]
+                    "risk_level": preds["sepsis"]["risk_level"],
+                    "timestamp": preds["sepsis"].get("timestamp")
                 }
 
         status = build_status(heart_rate, spo2, skin_temp, resp_rate)

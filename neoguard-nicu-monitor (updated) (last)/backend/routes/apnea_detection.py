@@ -68,9 +68,34 @@ class LiveDetectionRequest(BaseModel):
 
 _latest_detection: dict = {}
 
+# Structured placeholder returned whenever no real detection result exists
+# yet (e.g. right after backend startup, before the first system_loop tick).
+# Every consumer (this route, /api/patients, /api/system/status) must use
+# this same shape — never an empty dict — so the frontend can render a
+# clear "No Data" state instead of "Detection status unavailable".
+NO_DATA_DETECTION: dict = {
+    "detection_class": "no_data",
+    "severity": "Unknown",
+    "confirmed_apnea": False,
+    "critical_event": False,
+    "rescue_action_requested": False,
+    "reasons": [],
+    "recommended_action": "No detection data available yet.",
+    "key_values": {},
+    "live_pause_sec": None,
+    "window_max_pause_sec": None,
+}
+
 
 def get_latest_detection() -> dict:
-    """Return the latest detection result (thread-safe read)."""
+    """
+    Return the latest detection result (thread-safe read).
+
+    Returns NO_DATA_DETECTION (never an empty dict) until the first real
+    detection result has been recorded via update_latest_detection().
+    """
+    if not _latest_detection:
+        return dict(NO_DATA_DETECTION)
     return dict(_latest_detection)
 
 
@@ -120,20 +145,11 @@ async def get_apnea_detection_status(patient_id: str):
     Return the latest apnea detection result.
 
     This is a READ-ONLY endpoint — it does NOT trigger a new detection.
-    Useful for dashboard polling.
+    Useful for dashboard polling. Returns the structured NO_DATA_DETECTION
+    placeholder (never an empty dict) if no detection has run yet.
     """
     latest = get_latest_detection()
-
-    if not latest:
-        return {
-            "detection_class": "no_data",
-            "severity": "Unknown",
-            "patient_id": patient_id,
-            "message": "No detection data available yet.",
-            "confirmed_apnea": False,
-            "critical_event": False,
-        }
-
+    latest["patient_id"] = patient_id
     return latest
 
 

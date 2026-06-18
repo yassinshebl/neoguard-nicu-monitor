@@ -121,10 +121,15 @@ class ApneaPreventionManager:
         self._trigger_risk_level: Optional[str] = None
         self._trigger_probability: Optional[float] = None
 
-        # Rescue tracking
+        # Rescue (termination) tracking
         self._rescue_start_time: Optional[float] = None
         self._rescue_end_time: Optional[float] = None
         self._rescue_active: bool = False
+        # Set False whenever a fresh EMERGENCY_STOPPED episode begins (see
+        # _tick_rescue). Prevents on_rescue_recheck() from re-emitting
+        # RESCUE_BREATHING_NOT_RESTORED on every loop tick while apnea is
+        # still ongoing — it should fire once per episode, not every 3s.
+        self._recheck_failed_logged: bool = False
 
         # Ensure motors are OFF at init
         self._driver.set_vibrators(False)
@@ -270,20 +275,36 @@ class ApneaPreventionManager:
 
     def on_rescue_recheck(self, breathing_restored: bool) -> None:
         """
-        Called after rescue vibration completes and breathing is rechecked.
+        Called after the termination burst completes and breathing is
+        rechecked — automatically, every control-loop tick, while the
+        system is EMERGENCY_STOPPED (see backend/control/system_loop.py).
+        A caregiver clicking "Acknowledge" is NOT required for this
+        automatic recovery; manual acknowledge_emergency() still exists as
+        an additional/manual path.
+
+        Idempotent: if breathing_restored is False and the system is
+        already EMERGENCY_STOPPED, this is a deliberate no-op (no duplicate
+        event/log spam on every tick) — clinical attention is still required.
 
         Args:
             breathing_restored: True if the infant resumed breathing.
         """
         if breathing_restored:
-            logger.info("[PREVENTION] Breathing restored after rescue — returning to IDLE")
-            self._state = PreventionState.IDLE
-            self._trigger_risk_level = None
-            self._trigger_probability = None
-            self._emit_event("RESCUE_BREATHING_RESTORED", {})
+            if self._state == PreventionState.EMERGENCY_STOPPED:
+                logger.info("[PREVENTION] Breathing restored — automatically returning to IDLE")
+                self._state = PreventionState.IDLE
+                self._trigger_risk_level = None
+                self._trigger_probability = None
+                self._recheck_failed_logged = False
+                self._emit_event("RESCUE_BREATHING_RESTORED", {})
         else:
-            logger.warning("[PREVENTION] Breathing NOT restored after rescue — EMERGENCY_STOPPED")
-            self._state = PreventionState.EMERGENCY_STOPPED
+            if self._state != PreventionState.EMERGENCY_STOPPED or self._recheck_failed_logged:
+                # Either not in a recheck-eligible state, or we already logged
+                # this episode's failed recheck — avoid spamming the same
+                # event/InfluxDB write on every 3s loop tick.
+                return
+            self._recheck_failed_logged = True
+            logger.warning("[PREVENTION] Breathing NOT restored after termination — EMERGENCY_STOPPED")
             self._emit_event("RESCUE_BREATHING_NOT_RESTORED", {
                 "message": "Immediate clinical intervention required",
             })
@@ -480,6 +501,7 @@ class ApneaPreventionManager:
 
             # After termination, enter EMERGENCY_STOPPED awaiting recheck/acknowledgement
             self._state = PreventionState.EMERGENCY_STOPPED
+            self._recheck_failed_logged = False  # fresh episode — allow one log/event
             self._emit_event("RESCUE_RECHECK_NEEDED", {
                 "message": "Termination burst completed. Recheck breathing status.",
             })

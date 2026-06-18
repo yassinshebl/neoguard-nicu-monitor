@@ -72,6 +72,16 @@ python backend/dev_tools/seed_influx_demo_data.py --scenario sepsis
 ```
 This generates and writes 6 hours of realistic clinical trending data for patient `baby_001` straight to InfluxDB in under 30 seconds.
 
+If you just created a fresh bucket and want the measurement schema/field
+types established before seeding realistic trend data, run the clean-schema
+seeder first:
+```bash
+python db_reset_clean_schema.py
+```
+See [**InfluxDB Delete & Reinitialize**](influxdb_reset.md) if you need to
+wipe out an old/cluttered bucket (e.g. one seeded by the legacy
+`db_init_jana.py`) and start from a clean slate.
+
 ---
 
 ## 5. Running the Backend Server

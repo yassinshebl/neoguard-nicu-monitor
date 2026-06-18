@@ -128,7 +128,7 @@ const PreventionPanel: React.FC<PreventionPanelProps> = ({ status, onStateChange
             )}
             {prevention_state === 'RESCUE_ACTIVE' && (
               <>
-                <span className="text-[10px] font-bold text-red-500 uppercase tracking-widest block animate-pulse">RESCUE RUNNING</span>
+                <span className="text-[10px] font-bold text-red-500 uppercase tracking-widest block animate-pulse">TERMINATION RUNNING</span>
                 <span className="text-lg font-black font-mono text-red-600 animate-pulse">{rescue_remaining_sec}s</span>
               </>
             )}
@@ -157,7 +157,7 @@ const PreventionPanel: React.FC<PreventionPanelProps> = ({ status, onStateChange
             {rescue_active && (
               <span className="text-[10px] font-bold text-red-700 bg-red-50 px-2 py-1 rounded border border-red-100 flex items-center gap-1.5 animate-pulse">
                 <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping" />
-                Rescue Active: Constant vibration on single motor.
+                Termination Active: Confirmed-apnea burst on dedicated actuator.
               </span>
             )}
           </div>

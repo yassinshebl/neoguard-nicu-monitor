@@ -91,6 +91,7 @@ neoguard-nicu-monitor/
 | 🍓 [**Raspberry Pi Hardware Deployment**](docs/run_raspberry_pi.md) | Full wiring, GPIO config, I2S/MAX98357A audio SVS, sensor streaming, systemd services |
 | 🌐 [**Server Deployment Log**](docs/server_deployment_log.md) | DigitalOcean cloud deployment configuration |
 | 📋 [**Integration Audit**](docs/integration_audit.md) | InfluxDB schema, ML model specs, API contract |
+| 🗑️ [**InfluxDB Delete & Reinitialize**](docs/influxdb_reset.md) | How to wipe the bucket clean and reseed only the measurements NeoGuard actually uses |
 
 ---
 

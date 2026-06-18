@@ -125,13 +125,15 @@ def get_latest_predictions(patient_id: str):
         for table in tables:
             for record in table.records:
                 vals = record.values
+                t_val = vals.get("_time")
                 apnea_res = {
                     "success": True,
                     "prediction": vals.get("prediction"),
                     "probability": float(vals.get("probability")) if vals.get("probability") is not None else None,
                     "status": vals.get("status"),
                     "threshold_used": float(vals.get("threshold_used")) if vals.get("threshold_used") is not None else 0.3,
-                    "feature_quality": json.loads(vals.get("feature_quality_json", "{}"))
+                    "feature_quality": json.loads(vals.get("feature_quality_json", "{}")),
+                    "timestamp": t_val.isoformat() if hasattr(t_val, "isoformat") else (str(t_val) if t_val else None),
                 }
                 break
     except Exception as e:
@@ -152,6 +154,7 @@ def get_latest_predictions(patient_id: str):
         for table in tables:
             for record in table.records:
                 vals = record.values
+                t_val = vals.get("_time")
                 sepsis_res = {
                     "success": True,
                     "physiological_deterioration_score": float(vals.get("score")) if vals.get("score") is not None else None,
@@ -159,7 +162,8 @@ def get_latest_predictions(patient_id: str):
                     "risk_level": vals.get("risk_level"),
                     "clinical_recommendation": vals.get("recommendation"),
                     "main_contributors": json.loads(vals.get("contributors_json", "[]")),
-                    "feature_quality": json.loads(vals.get("feature_quality_json", "{}"))
+                    "feature_quality": json.loads(vals.get("feature_quality_json", "{}")),
+                    "timestamp": t_val.isoformat() if hasattr(t_val, "isoformat") else (str(t_val) if t_val else None),
                 }
                 break
     except Exception as e:

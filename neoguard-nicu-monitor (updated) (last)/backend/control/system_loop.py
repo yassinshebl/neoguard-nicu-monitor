@@ -27,6 +27,7 @@ from backend.ml import apnea_service, sepsis_service
 from backend.routes.predictions import store_prediction_in_influx
 from backend.routes.apnea_detection import update_latest_detection
 from backend.control import system_state
+from backend.control.apnea_prevention import PreventionState
 
 logger = logging.getLogger(__name__)
 
@@ -219,6 +220,23 @@ async def run_system_control_loop(interval_sec: float = 3.0):
 
             # Tick prevention state machine
             system_state.prevention_manager.tick()
+
+            # 5c. Automatic post-termination breathing recheck (Fix: emergency
+            # auto-reset). Once the termination burst completes, the manager
+            # enters EMERGENCY_STOPPED awaiting recheck. Re-check automatically
+            # every loop tick using the SAME detection signal that triggers
+            # termination, so a caregiver does NOT have to click "Acknowledge"
+            # before the system can recover and handle the next apnea event.
+            # If apnea is still confirmed, this is a deliberate no-op (stays
+            # EMERGENCY_STOPPED, still requires clinical attention).
+            if system_state.prevention_manager.state == PreventionState.EMERGENCY_STOPPED:
+                still_confirmed = (
+                    detection_result.get("confirmed_apnea", False)
+                    or breath_status["confirmed_apnea"]
+                )
+                system_state.prevention_manager.on_rescue_recheck(
+                    breathing_restored=not still_confirmed
+                )
 
             # 5b. Fix 6: Scheduled sepsis prediction — ACTUALLY RUN ML inference
             if now - last_sepsis_prediction_time >= cfg.SEPSIS_PREDICTION_INTERVAL_SEC:

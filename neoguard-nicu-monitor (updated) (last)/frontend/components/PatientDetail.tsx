@@ -1,10 +1,10 @@
 
-import React, { useState } from 'react';
+import React from 'react';
 import { Baby, UserRole, AlertStatus } from '../types';
-import { ArrowLeft, Wind, Activity, Zap, Save, ShieldAlert, Thermometer, Droplets } from 'lucide-react';
+import { ArrowLeft, Wind, Activity, Zap, Save, ShieldAlert, Thermometer, Droplets, Radio } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import VitalCard from './VitalCard';
-import { runPredictions, fetchPatients } from '../services/api';
+import { fetchPatients } from '../services/api';
 import ConfirmedApneaBanner from './ConfirmedApneaBanner';
 import PreventionPanel from './PreventionPanel';
 import ThermalPanel from './ThermalPanel';
@@ -23,9 +23,6 @@ interface PatientDetailProps {
 const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpdateBaby }) => {
   const isDoctor = role === UserRole.DOCTOR;
 
-  const [isPredicting, setIsPredicting] = useState(false);
-  const [predictionsError, setPredictionsError] = useState<string | null>(null);
-
   const refreshPatientData = async () => {
     try {
       const babiesList = await fetchPatients();
@@ -38,36 +35,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
     }
   };
 
-  const handleRunPredictions = async () => {
-    setIsPredicting(true);
-    setPredictionsError(null);
-    try {
-      const res = await runPredictions(baby.id);
-      if (res && res.apnea && res.sepsis) {
-        onUpdateBaby({
-          ...baby,
-          ml: {
-            apnea: res.apnea.success ? {
-              prediction: res.apnea.prediction,
-              probability: res.apnea.probability,
-              status: res.apnea.status
-            } : null,
-            sepsis: res.sepsis.success ? {
-              score: res.sepsis.physiological_deterioration_score,
-              percentage: res.sepsis.physiological_deterioration_percentage,
-              risk_level: res.sepsis.risk_level,
-              recommendation: res.sepsis.clinical_recommendation,
-              contributors: res.sepsis.main_contributors
-            } : null
-          }
-        });
-      }
-    } catch (err: any) {
-      setPredictionsError(err.message || 'Failed to execute prediction models.');
-    } finally {
-      setIsPredicting(false);
-    }
-  };
+  const latestMlTimestamp = baby.ml?.apnea?.timestamp || baby.ml?.sepsis?.timestamp || null;
 
   const handleThresholdChange = (key: 'vibrationLimit', val: number) => {
     if (!isDoctor) return;
@@ -172,20 +140,16 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
               <h3 className="font-bold text-slate-800 flex items-center gap-2">
                 <ShieldAlert className="text-blue-600" size={18} /> Predictive AI
               </h3>
-              <button
-                onClick={handleRunPredictions}
-                disabled={isPredicting}
-                className="px-3 py-1.5 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 active:scale-95 transition-all flex items-center gap-1.5 shadow disabled:opacity-50"
-              >
-                <Activity size={12} className={isPredicting ? "animate-pulse" : ""} />
-                {isPredicting ? "Analyzing..." : "Run ML"}
-              </button>
+              <span className="px-3 py-1.5 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-100 flex items-center gap-1.5">
+                <Radio size={12} className="animate-pulse" />
+                Live
+              </span>
             </div>
 
-            {predictionsError && (
-              <div className="bg-rose-50 text-rose-600 p-3 rounded-xl text-xs font-medium border border-rose-100">
-                {predictionsError}
-              </div>
+            {latestMlTimestamp && (
+              <p className="text-[10px] text-slate-400 font-medium -mt-2">
+                Last updated: {new Date(latestMlTimestamp).toLocaleString()}
+              </p>
             )}
 
             {/* Apnea Card */}

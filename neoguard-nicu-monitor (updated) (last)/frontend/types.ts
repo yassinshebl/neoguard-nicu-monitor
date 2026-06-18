@@ -27,6 +27,10 @@ export interface PreventionStatus {
   vibration_active: boolean;
   svs_active: boolean;
   rescue_active: boolean;
+  // termination_active is the same signal as rescue_active, exposed under
+  // its current name (SVS = prevention, termination = confirmed apnea).
+  // They are never true at the same time.
+  termination_active: boolean;
   svs_remaining_sec: number;
   cooldown_remaining_sec: number;
   rescue_remaining_sec: number;
@@ -59,6 +63,7 @@ export interface ApneaDetectionStatus {
   severity: string;
   confirmed_apnea: boolean;
   critical_event: boolean;
+  rescue_action_requested: boolean;
   reasons: string[];
   recommended_action: string;
   key_values: {
@@ -67,8 +72,8 @@ export interface ApneaDetectionStatus {
     min_spo2: number | null;
     [key: string]: any;
   };
-  live_pause_sec?: number;
-  window_max_pause_sec?: number;
+  live_pause_sec?: number | null;
+  window_max_pause_sec?: number | null;
 }
 
 export interface ActuatorState {
@@ -79,6 +84,7 @@ export interface ActuatorState {
   humidifier: boolean;
   svs_active: boolean;
   rescue_active: boolean;
+  termination_active: boolean;
   last_change_time: string | null;
 }
 
@@ -114,6 +120,7 @@ export interface Baby {
       prediction: string;
       probability: number;
       status: string;
+      timestamp?: string | null;
     } | null;
     sepsis?: {
       score: number;
@@ -121,6 +128,7 @@ export interface Baby {
       risk_level: string;
       recommendation?: string;
       contributors?: string[];
+      timestamp?: string | null;
     } | null;
   } | null;
   systemStatus?: SystemStatus;

@@ -9,7 +9,7 @@ This document records the exact configuration, file locations, and commands used
 | **Main Dashboard (Frontend)** | `https://neoguard.eightyeightevents.me` |
 | **Backend API (Swagger Docs)** | `https://neoguard.eightyeightevents.me/docs` |
 | **InfluxDB Dashboard** | `https://influxdb.eightyeightevents.me` |
-| **InfluxDB Login** | User: `admin` | Password: `redatop03` |
+| **InfluxDB Login** | User: `admin` | Password: *(see password manager — do not commit real credentials here)* |
 
 ---
 

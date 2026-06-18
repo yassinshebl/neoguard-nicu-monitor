@@ -1,12 +1,23 @@
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from datetime import datetime, timezone
 from influxdb_client import InfluxDBClient, Point
 from influxdb_client.client.write_api import SYNCHRONOUS
+from backend import config
 
-# InfluxDB connection settings
-URL = "http://localhost:8086"
-TOKEN = "S1Pyz6S1VzvKOfaf-xDtku89NhT5L3qc6PC13xwT4K_K-vH_RJulJteT0rHWb1eJ_wIXoRq-7PL0v2Tk2DLXpw=="
-ORG = "NeoGuard"
-BUCKET = "sensor_data"
+# InfluxDB connection settings — read from env/config, never hardcoded.
+URL = config.INFLUX_URL
+TOKEN = config.INFLUX_TOKEN
+ORG = config.INFLUX_ORG
+BUCKET = config.INFLUX_BUCKET
+
+if not TOKEN:
+    raise SystemExit(
+        "INFLUX_TOKEN (or INFLUXDB_TOKEN) is not set in your .env — refusing to run."
+    )
 
 client = InfluxDBClient(url=URL, token=TOKEN, org=ORG)
 write_api = client.write_api(write_options=SYNCHRONOUS)
