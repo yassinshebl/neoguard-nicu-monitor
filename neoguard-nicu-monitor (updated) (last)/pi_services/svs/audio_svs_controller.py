@@ -99,6 +99,7 @@ class AudioSVSController:
     def __init__(self):
         self.enabled: bool = _env_bool("SVS_AUDIO_ENABLED", False)
         self.device_id: int = _env_int("SVS_AUDIO_DEVICE_ID", 1)
+        self.gpio_pin: int = _env_int("GPIO_PIN_SVS_ENABLE", 22)
 
         self.freq_min: float = _env_float("SVS_FREQ_MIN", 140.0)
         self.freq_max: float = _env_float("SVS_FREQ_MAX", 170.0)
@@ -127,6 +128,19 @@ class AudioSVSController:
             logger.info("[SVS-AUDIO] start_prevention() called but SVS_AUDIO_ENABLED=false — skipping.")
             return
 
+        # Enable the SVS amplifiers via GPIO
+        try:
+            import RPi.GPIO as GPIO
+            try:
+                GPIO.setmode(GPIO.BCM)
+            except Exception:
+                pass
+            GPIO.setup(self.gpio_pin, GPIO.OUT)
+            GPIO.output(self.gpio_pin, GPIO.HIGH)
+            logger.info(f"[SVS-AUDIO] Enabled SVS amplifiers via GPIO {self.gpio_pin}")
+        except Exception as e:
+            logger.error(f"[SVS-AUDIO] Failed to set SVS enable pin {self.gpio_pin} HIGH: {e}")
+
         with self._lock:
             if self._running:
                 logger.warning("[SVS-AUDIO] Already running, ignoring start_prevention().")
@@ -153,6 +167,19 @@ class AudioSVSController:
         if self._thread is not None:
             self._thread.join(timeout=2.0)
             self._thread = None
+
+        # Disable the SVS amplifiers via GPIO
+        try:
+            import RPi.GPIO as GPIO
+            try:
+                GPIO.setmode(GPIO.BCM)
+            except Exception:
+                pass
+            GPIO.setup(self.gpio_pin, GPIO.OUT)
+            GPIO.output(self.gpio_pin, GPIO.LOW)
+            logger.info(f"[SVS-AUDIO] Disabled SVS amplifiers via GPIO {self.gpio_pin}")
+        except Exception as e:
+            logger.error(f"[SVS-AUDIO] Failed to set SVS enable pin {self.gpio_pin} LOW: {e}")
 
         logger.info("[SVS-AUDIO] Prevention stopped.")
 

@@ -178,6 +178,7 @@ class TerminationActuatorController:
         self.amplitude: float = _env_float("TERMINATION_AMPLITUDE", 0.18)
         self.sample_rate: int = _env_int("TERMINATION_SAMPLE_RATE", 48000)
         self.ramp_ms: float = _env_float("TERMINATION_RAMP_MS", 100.0)
+        self.gpio_pin: int = _env_int("GPIO_PIN_TERMINATION_ENABLE", 25)
 
         self._running: bool = False
         self._thread: threading.Thread | None = None
@@ -285,6 +286,19 @@ class TerminationActuatorController:
                 wav_path, freq_hz, amplitude, duration_sec, self.sample_rate, self.ramp_ms
             )
 
+            # Enable the termination amplifier via GPIO
+            try:
+                import RPi.GPIO as GPIO
+                try:
+                    GPIO.setmode(GPIO.BCM)
+                except Exception:
+                    pass
+                GPIO.setup(self.gpio_pin, GPIO.OUT)
+                GPIO.output(self.gpio_pin, GPIO.HIGH)
+                logger.info(f"[TERMINATION] Enabled termination amplifier via GPIO {self.gpio_pin}")
+            except Exception as e:
+                logger.error(f"[TERMINATION] Failed to set termination enable pin {self.gpio_pin} HIGH: {e}")
+
             cmd = ["aplay", "-q", "-D", self.alsa_device, wav_path]
             logger.info(f"[TERMINATION] Playing: {' '.join(cmd)}")
 
@@ -311,6 +325,19 @@ class TerminationActuatorController:
         except Exception as e:
             logger.error(f"[TERMINATION] Playback error: {e}")
         finally:
+            # Disable the termination amplifier via GPIO
+            try:
+                import RPi.GPIO as GPIO
+                try:
+                    GPIO.setmode(GPIO.BCM)
+                except Exception:
+                    pass
+                GPIO.setup(self.gpio_pin, GPIO.OUT)
+                GPIO.output(self.gpio_pin, GPIO.LOW)
+                logger.info(f"[TERMINATION] Disabled termination amplifier via GPIO {self.gpio_pin}")
+            except Exception as e:
+                logger.error(f"[TERMINATION] Failed to set termination enable pin {self.gpio_pin} LOW: {e}")
+
             with self._lock:
                 self._running = False
                 self._process = None
