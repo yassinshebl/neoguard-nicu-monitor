@@ -1,6 +1,14 @@
 # NeoGuard Raspberry Pi Dependencies
 # ====================================
-# Install with: pip install -r requirements_pi.txt
+# Install with:
+#   pip install -r requirements_pi.txt
+#
+# IMPORTANT FOR RASPBERRY PI 5:
+#   adafruit-blinka will automatically install the incompatible legacy 'RPi.GPIO'.
+#   To prevent errors, you must uninstall it after installing requirements so the
+#   environment falls back to using the system 'rpi-lgpio' compatibility shim:
+#
+#   pip uninstall -y RPi.GPIO
 #
 # Camera dependencies (Picamera2 is NOT available via pip — install via apt):
 #   sudo apt install -y python3-picamera2
@@ -24,6 +32,10 @@ adafruit-blinka
 adafruit-circuitpython-sht31d    # SHT31 temperature/humidity sensor
 sparkfun-qwiic-max3010x          # MAX30102 pulse-oximeter (HR + SpO2)
 sparkfun-qwiic-i2c
+
+# ── GPIO control ─────────────────────────────────────────────────────────────
+# Use rpi-lgpio as a drop-in compatibility shim for RPi.GPIO on Raspberry Pi 5
+rpi-lgpio
 
 # ── Numerical / signal processing ────────────────────────────────────────────
 numpy
