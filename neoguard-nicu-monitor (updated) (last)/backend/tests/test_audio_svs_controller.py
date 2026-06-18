@@ -2,6 +2,11 @@
 Tests for AudioSVSController (MAX98357A I2S Amplifier Driver)
 ===============================================================
 
+This controller is PREVENTION ONLY. Confirmed apnea is handled by the
+separate TerminationActuatorController (see
+test_termination_actuator_controller.py) — start_rescue()/stop_rescue() here
+are deprecated no-op shims kept only for backward compatibility.
+
 These tests run with SVS_AUDIO_ENABLED unset/false (the safe default in CI
 and on the server), so no real audio device is ever opened. They verify the
 controller's public interface and no-op safety behaviour.
@@ -28,7 +33,8 @@ class TestSafeNoOpMode:
         disabled_controller.start_prevention()
         assert disabled_controller.is_running() is False
 
-    def test_start_rescue_is_noop(self, disabled_controller):
+    def test_start_rescue_is_deprecated_noop(self, disabled_controller):
+        """start_rescue() is deprecated — termination now owns confirmed apnea."""
         disabled_controller.start_rescue()
         assert disabled_controller.is_running() is False
 
@@ -95,21 +101,28 @@ class TestStatus:
         status = disabled_controller.status()
         assert status["svs_audio_enabled"] is False
         assert status["running"] is False
-        assert status["mode"] is None
         assert "freq_min" in status
         assert "amp_min" in status
 
 
-class TestRescueAmplitudeProfile:
-    """Rescue mode reuses the prevention LRAs at a stronger amplitude (Option A)."""
+class TestRescueDeprecated:
+    """
+    start_rescue()/stop_rescue() are deprecated no-op shims. Confirmed apnea
+    is handled by TerminationActuatorController, NOT by reusing SVS at a
+    stronger amplitude — that previous "Option A" behaviour has been removed.
+    """
 
-    def test_rescue_amplitude_stronger_than_prevention(self, disabled_controller):
-        amp_min_prev, amp_max_prev = disabled_controller._amplitude_range_for("prevention")
-        amp_min_rescue, amp_max_rescue = disabled_controller._amplitude_range_for("rescue")
-        assert amp_min_rescue >= amp_min_prev
-        assert amp_max_rescue >= amp_max_prev
+    def test_start_rescue_does_not_start_audio_thread_even_when_enabled(self, monkeypatch):
+        monkeypatch.setenv("SVS_AUDIO_ENABLED", "true")
+        ctrl = AudioSVSController()
+        ctrl.start_rescue()
+        assert ctrl.is_running() is False
 
-    def test_rescue_amplitude_capped_at_one(self, disabled_controller):
-        disabled_controller.set_amplitude_range(0.9, 0.99)
-        _, amp_max_rescue = disabled_controller._amplitude_range_for("rescue")
-        assert amp_max_rescue <= 1.0
+    def test_stop_rescue_does_not_affect_running_prevention(self, monkeypatch):
+        """stop_rescue() must never stop an active SVS prevention session."""
+        monkeypatch.setenv("SVS_AUDIO_ENABLED", "true")
+        ctrl = AudioSVSController()
+        ctrl._running = True  # simulate an active prevention session
+        ctrl.stop_rescue()
+        assert ctrl.is_running() is True
+        ctrl._running = False  # cleanup (no real thread was started)

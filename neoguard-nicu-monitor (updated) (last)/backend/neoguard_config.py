@@ -130,6 +130,44 @@ class NeoGuardConfig:
     )
 
     # ------------------------------------------------------------------
+    # Termination Actuator (MAX98357A + VLV101040A LRA) — confirmed apnea
+    # ------------------------------------------------------------------
+    # Termination is NOT SVS. SVS (above) is the preventive stochastic
+    # vibration used on medium/high apnea risk predictions. Termination is
+    # the reactive, fixed-frequency burst fired when apnea is CONFIRMED
+    # (rule-based detection), independent of SVS.
+    # Master switch — must be True on the Pi, always False on the server.
+    TERMINATION_ENABLED: bool = field(
+        default_factory=lambda: _env_bool("TERMINATION_ENABLED", False)
+    )
+    # ALSA device string for the termination amplifier output.
+    TERMINATION_ALSA_DEVICE: str = field(
+        default_factory=lambda: _env_str("TERMINATION_ALSA_DEVICE", "plughw:2,0")
+    )
+    # Fixed termination burst frequency (Hz).
+    TERMINATION_FREQUENCY_HZ: float = field(
+        default_factory=lambda: _env_float("TERMINATION_FREQUENCY_HZ", 250.0)
+    )
+    # Termination burst duration (seconds).
+    TERMINATION_DURATION_SEC: float = field(
+        default_factory=lambda: _env_float("TERMINATION_DURATION_SEC", 4.0)
+    )
+    # Termination amplitude (0.0–1.0). Hard safety cap enforced in
+    # pi_services/termination/termination_actuator_controller.py: must be
+    # > 0 and <= 0.20, regardless of what this is set to.
+    TERMINATION_AMPLITUDE: float = field(
+        default_factory=lambda: _env_float("TERMINATION_AMPLITUDE", 0.18)
+    )
+    # Audio sample rate for the generated termination WAV burst.
+    TERMINATION_SAMPLE_RATE: int = field(
+        default_factory=lambda: _env_int("TERMINATION_SAMPLE_RATE", 48000)
+    )
+    # Ramp up/down duration (ms) to avoid DC clicks / sharp transients.
+    TERMINATION_RAMP_MS: float = field(
+        default_factory=lambda: _env_float("TERMINATION_RAMP_MS", 100.0)
+    )
+
+    # ------------------------------------------------------------------
     # Apnea Prevention System (SVS — Smart Vibratory Stimulation)
     # ------------------------------------------------------------------
     # Master switch — set to False to disable prevention entirely.
@@ -374,6 +412,18 @@ class NeoGuardConfig:
 
         if self.RESCUE_VIBRATION_DURATION_SEC <= 0:
             warnings.append("RESCUE_VIBRATION_DURATION_SEC must be > 0.")
+
+        if self.TERMINATION_DURATION_SEC <= 0:
+            warnings.append("TERMINATION_DURATION_SEC must be > 0.")
+
+        if self.TERMINATION_FREQUENCY_HZ <= 0:
+            warnings.append("TERMINATION_FREQUENCY_HZ must be > 0.")
+
+        if not (0 < self.TERMINATION_AMPLITUDE <= 0.20):
+            warnings.append(
+                f"TERMINATION_AMPLITUDE ({self.TERMINATION_AMPLITUDE}) must be > 0 "
+                f"and <= 0.20 (hard safety cap)."
+            )
 
         return warnings
 

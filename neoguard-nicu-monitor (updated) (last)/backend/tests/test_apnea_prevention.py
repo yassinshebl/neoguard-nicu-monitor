@@ -1,6 +1,10 @@
 """
-Tests for the Apnea Prevention State Machine (v2 — SVS + Rescue)
-=================================================================
+Tests for the Apnea Prevention State Machine (v3 — SVS + Termination)
+========================================================================
+
+SVS = prevention (medium/high risk prediction). Termination = confirmed
+apnea (reactive). They are driven by two separate fake controllers here,
+mirroring AudioSVSController and TerminationActuatorController.
 """
 
 import pytest
@@ -10,7 +14,7 @@ from backend.control.apnea_prevention import ApneaPreventionManager, PreventionS
 
 
 class FakeVibrationController:
-    """Spy double for AudioSVSController used to verify call sequencing."""
+    """Spy double for AudioSVSController (prevention only)."""
 
     def __init__(self):
         self.calls: list[str] = []
@@ -21,11 +25,21 @@ class FakeVibrationController:
     def stop_prevention(self):
         self.calls.append("stop_prevention")
 
-    def start_rescue(self):
-        self.calls.append("start_rescue")
+    def stop_all(self):
+        self.calls.append("stop_all")
 
-    def stop_rescue(self):
-        self.calls.append("stop_rescue")
+
+class FakeTerminationController:
+    """Spy double for TerminationActuatorController (confirmed apnea only)."""
+
+    def __init__(self):
+        self.calls: list[str] = []
+
+    def start_termination(self):
+        self.calls.append("start_termination")
+
+    def stop_termination(self):
+        self.calls.append("stop_termination")
 
     def stop_all(self):
         self.calls.append("stop_all")
@@ -39,7 +53,7 @@ def make_manager():
         config.PREVENTION_ENABLED = True
         config.PREVENTION_SESSION_DURATION_SEC = 600
         config.PREVENTION_COOLDOWN_SEC = 300
-        config.RESCUE_VIBRATION_DURATION_SEC = 20
+        config.TERMINATION_DURATION_SEC = 20
         config.VIBRATION_ON_SEC = 10
         config.VIBRATION_OFF_SEC = 20
         config.APNEA_MEDIUM_RISK_THRESHOLD = 0.30
@@ -50,6 +64,7 @@ def make_manager():
 
         driver = SimulationActuatorDriver()
         vibration_controller = FakeVibrationController()
+        termination_controller = FakeTerminationController()
         fake_time = [clock_start]
 
         events = []
@@ -59,6 +74,7 @@ def make_manager():
         manager = ApneaPreventionManager(
             driver, config,
             vibration_controller=vibration_controller,
+            termination_controller=termination_controller,
             clock=lambda: fake_time[0],
             on_event=on_event,
         )
@@ -160,28 +176,44 @@ class TestSVSSession:
 
 
 class TestVibrationControllerWiring:
-    """Test that the prevention manager drives the AudioSVSController interface."""
+    """Test that SVS prediction and confirmed-apnea termination drive separate controllers."""
 
     def test_svs_session_calls_start_prevention(self, make_manager):
         mgr, _, _, _ = make_manager()
         mgr.on_apnea_prediction("high", 0.85)
         assert "start_prevention" in mgr._vibration_controller.calls
+        # SVS must never touch the termination controller
+        assert mgr._termination_controller.calls == ["stop_all"]
 
-    def test_confirmed_apnea_calls_start_rescue(self, make_manager):
+    def test_confirmed_apnea_calls_start_termination_not_svs(self, make_manager):
         mgr, _, _, _ = make_manager()
         mgr.on_confirmed_apnea()
-        assert "start_rescue" in mgr._vibration_controller.calls
+        assert "start_termination" in mgr._termination_controller.calls
+        # Confirmed apnea must never call start_prevention on the SVS controller
+        assert "start_prevention" not in mgr._vibration_controller.calls
 
-    def test_rescue_completion_calls_stop_rescue(self, make_manager):
+    def test_termination_completion_calls_stop_termination(self, make_manager):
         mgr, _, fake_time, _ = make_manager()
         mgr.on_confirmed_apnea()
         fake_time[0] = 20.0
         mgr.tick()
-        assert "stop_rescue" in mgr._vibration_controller.calls
+        assert "stop_termination" in mgr._termination_controller.calls
 
-    def test_init_calls_stop_all(self, make_manager):
+    def test_init_calls_stop_all_on_both_controllers(self, make_manager):
         mgr, _, _, _ = make_manager()
         assert "stop_all" in mgr._vibration_controller.calls
+        assert "stop_all" in mgr._termination_controller.calls
+
+    def test_confirmed_apnea_stops_svs_before_termination(self, make_manager):
+        mgr, _, fake_time, _ = make_manager()
+        mgr.on_apnea_prediction("high", 0.85)
+        assert "start_prevention" in mgr._vibration_controller.calls
+
+        fake_time[0] = 50.0
+        mgr.on_confirmed_apnea()
+
+        assert "stop_prevention" in mgr._vibration_controller.calls
+        assert "start_termination" in mgr._termination_controller.calls
 
 
 class TestRescueVibration:
@@ -315,6 +347,7 @@ class TestStatusOutput:
         assert status["prevention_state"] == "IDLE"
         assert status["svs_active"] is False
         assert status["rescue_active"] is False
+        assert status["termination_active"] is False
         assert status["vibration_active"] is False
 
     def test_svs_active_status(self, make_manager):
@@ -331,4 +364,6 @@ class TestStatusOutput:
         status = mgr.get_status()
         assert status["prevention_state"] == "RESCUE_ACTIVE"
         assert status["rescue_active"] is True
+        assert status["termination_active"] is True
         assert status["rescue_remaining_sec"] > 0
+        assert mgr.termination_active is True

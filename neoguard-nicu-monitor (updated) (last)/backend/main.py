@@ -82,6 +82,7 @@ async def lifespan(app: FastAPI):
     if _ss.is_hardware_initialized():
         _ss.driver.shutdown()
         _ss.svs_controller.shutdown()
+        _ss.termination_controller.shutdown()
         logger.info("[SHUTDOWN] Hardware drivers shut down safely")
     else:
         logger.info("[SHUTDOWN] No hardware to shut down (server mode)")

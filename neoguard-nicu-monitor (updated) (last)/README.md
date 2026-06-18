@@ -10,10 +10,11 @@ Welcome to **NeoGuard**, an integrated physical neonatal ICU patient telemetry m
 - **ML Apnea Prediction (Random Forest)**: Runs every 60 seconds on a 7.5-minute feature window. Predicts future apnea risk (`Low`/`Medium`/`High`) and triggers preventive SVS mattress vibration when elevated.
 - **ML Sepsis Prediction (Ridge Regression)**: Runs every 300 seconds on a 6-hour feature window. Outputs physiological deterioration percentage, risk level (`Low`/`Moderate`/`High`/`Critical`), and clinical recommendations.
 - **SVS Prevention Vibration State Machine**: When ML predicts medium/high apnea risk, starts a 10-minute SVS session on 4 mattress LRA actuators (stochastic ON/OFF pattern via I2S audio). Includes 5-minute cooldown. Does NOT restart on repeated predictions.
-- **Rescue Vibration (Priority Override)**: When confirmed apnea is detected by the rule engine, any active SVS session is immediately cancelled and rescue vibration activates (same 4 LRAs, stronger amplitude) for 20 seconds. Priority: Detection ALWAYS overrides Prediction.
+- **Termination Burst (Priority Override)**: When confirmed apnea is detected by the rule engine, any active SVS session is immediately cancelled and a short fixed-frequency termination burst (default 4s @ 250Hz) fires via a separate `TerminationActuatorController` (MAX98357A + VLV101040A LRA, ALSA/`aplay`). This is NOT SVS at a stronger amplitude — it's an independent actuator path. Priority: Detection ALWAYS overrides Prediction.
 - **Hysteresis Thermal Controller**: Controls heater (`GPIO 12`) and fan (`GPIO 17`) using hysteresis deadband logic (ON below 36.2°C, OFF above 36.7°C). Fan continues running 30s after heater shutdown to dissipate residual heat. Safety buzzer (`GPIO 23`) sounds on critical temperatures.
 - **Humidity Monitor & Humidifier Control**: Controls humidifier relay (`GPIO 27`) using hysteresis (ON below 40% RH, OFF above 60% RH). Dashboard warnings at 70%+.
-- **Audio SVS Vibration Controller**: Raspberry Pi 5 drives 4x MAX98357A I2S audio amplifiers, each powering one LRA prevention actuator in the mattress. `AudioSVSController` generates a stochastic sine waveform (randomised frequency 140–170 Hz, amplitude 0.08–0.16) via `sounddevice`. No Arduino is involved.
+- **Audio SVS Vibration Controller (prevention only)**: Raspberry Pi 5 drives 4x MAX98357A I2S audio amplifiers, each powering one LRA prevention actuator in the mattress. `AudioSVSController` generates a stochastic sine waveform (randomised frequency 140–170 Hz, amplitude 0.08–0.16) via `sounddevice`. No Arduino is involved.
+- **Termination Actuator Controller (confirmed apnea only)**: A separate, independent controller — `TerminationActuatorController` — drives a MAX98357A + VLV101040A LRA via ALSA `aplay` with a short fixed-frequency AC sine burst (default 250 Hz, 4s, amplitude capped at 0.20). Never reuses SVS hardware logic; never DC; never GPIO.
 - **InfluxDB System Event Logging**: All state transitions, detection events, actuator changes, prediction results, and clinical alarms are persisted to InfluxDB time-series measurements.
 - **Read-Only GET Endpoints**: All GET API endpoints are strictly read-only — they never trigger actuator state changes. Actuator control is exclusive to the background system loop.
 - **No Fake Default Sensor Values**: When InfluxDB returns no data, the API propagates `null` values to the frontend instead of masking failures with hardcoded defaults. The dashboard handles "No data" states gracefully.
@@ -67,8 +68,10 @@ neoguard-nicu-monitor/
 │   │   └── ...                          # ThermalPanel, EventLog, SimulationPanel
 │   └── services/api.ts                  # Frontend API integration
 ├── pi_services/
-│   ├── camera/camera_respiration_service.py  # Camera marker tracking → InfluxDB
-│   └── svs/audio_svs_controller.py           # I2S → 4x MAX98357A → 4x LRA actuators
+│   ├── camera/camera_respiration_service.py   # Camera marker tracking → InfluxDB
+│   ├── svs/audio_svs_controller.py            # PREVENTION: I2S → 4x MAX98357A → 4x LRA actuators
+│   └── termination/termination_actuator_controller.py
+│                                               # TERMINATION (confirmed apnea): ALSA → MAX98357A → VLV101040A LRA
 ├── sensor_writer_influx.py              # Pi sensor → InfluxDB stream
 ├── data_writer.py                       # Local PC data simulator
 └── docs/

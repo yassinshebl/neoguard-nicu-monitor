@@ -6,16 +6,27 @@
 Raspberry Pi 5
   ├── sensor_writer_influx.py                    → MAX30102 (HR, SpO2) + SHT31 (temp, humidity) → InfluxDB
   ├── pi_services/camera/camera_respiration_service.py → Camera (marker tracking) → InfluxDB
-  └── pi_services/svs/audio_svs_controller.py   → I2S → 4x MAX98357A → 4x LRA actuators
+  ├── pi_services/svs/audio_svs_controller.py    → PREVENTION: I2S → 4x MAX98357A → 4x LRA actuators
+  └── pi_services/termination/termination_actuator_controller.py
+                                                  → TERMINATION (confirmed apnea): ALSA/I2S → MAX98357A → VLV101040A LRA
 
 Server (galalabot.app)
   └── backend/ FastAPI                           → reads InfluxDB → serves dashboard
 ```
 
 **Camera replaces radar.** There is no radar in this project.
-**MAX98357A I2S amplifiers replace Arduino/DRV2605L.** There is no Arduino for prevention.
+**MAX98357A I2S amplifiers replace Arduino/DRV2605L.** There is no Arduino for prevention or termination.
+SVS (prevention) and termination (confirmed apnea) are two **separate, independent** actuator
+controllers — termination does NOT reuse SVS at a stronger amplitude.
 The **Raspberry Pi writes all sensor data**. The **server only reads and serves**.
 The server must never open GPIO, serial ports, I2S audio, or I2C buses.
+
+> **Hardware honesty note:** This software assumes the termination amplifier is
+> routed to the selected ALSA device (`TERMINATION_ALSA_DEVICE`) or is otherwise
+> physically isolated/enabled. If all MAX98357A amplifiers share the same I2S
+> bus without channel/enable separation, all connected LRAs — prevention AND
+> termination — may receive the same burst. Selecting a different ALSA device
+> does NOT guarantee electrical isolation unless the hardware actually provides it.
 
 ---
 
@@ -33,6 +44,9 @@ sudo apt install -y portaudio19-dev
 
 # I2C tools (for verification)
 sudo apt install -y i2c-tools
+
+# ALSA tools (for termination burst playback via aplay)
+sudo apt install -y alsa-utils
 
 # Python build tools
 sudo apt install -y python3-pip python3-venv
@@ -85,6 +99,12 @@ Key `.env.pi` variables:
 | `ENABLE_CAMERA_INFLUX` | `true` |
 | `SVS_AUDIO_ENABLED` | `true` |
 | `SVS_AUDIO_DEVICE_ID` | `1` |
+| `TERMINATION_ENABLED` | `true` |
+| `TERMINATION_ALSA_DEVICE` | `plughw:2,0` |
+| `TERMINATION_FREQUENCY_HZ` | `250` |
+| `TERMINATION_DURATION_SEC` | `4` |
+| `TERMINATION_AMPLITUDE` | `0.18` |
+| `TERMINATION_RAMP_MS` | `100` |
 | `ADXL_I2C_BUS` | `3` |
 | `ADXL_ADDR` | `0x53` |
 
@@ -173,6 +193,30 @@ python3 -c "import sounddevice as sd; print(sd.query_devices())"
 
 ---
 
+## Service 4 — Termination actuator (confirmed apnea, MAX98357A + VLV101040A LRA)
+
+Termination is the reactive, fixed-frequency burst fired when apnea is
+CONFIRMED (rule-based detection) — it is NOT SVS and does not run while SVS
+prevention is active. It is driven by `TerminationActuatorController` via the
+ALSA `aplay` CLI tool. This is started automatically by the backend control
+loop when `TERMINATION_ENABLED=true`.
+
+### List ALSA devices
+```bash
+aplay -l
+```
+
+### Manual self-test (plays a real burst — requires TERMINATION_ENABLED=true)
+```bash
+TERMINATION_ENABLED=true python -m pi_services.termination.termination_actuator_controller \
+  --device plughw:2,0 --freq 250 --amp 0.15 --duration 4
+```
+
+If `TERMINATION_ENABLED` is not set to `true`, the CLI refuses to play and exits
+with an error — this is intentional, to prevent accidental hardware activation.
+
+---
+
 ## ADXL345 mattress vibration verification
 
 The ADXL345 accelerometer (I2C bus 3, address 0x53) verifies that the SVS mattress is vibrating.
@@ -250,4 +294,5 @@ sudo systemctl status neoguard-sensors neoguard-camera
 | Camera respiration writing | `curl http://localhost:8000/api/patients/baby_001/vitals` | `respiration_rate` populated from camera |
 | Apnea detection window | `curl http://localhost:8000/api/patients/baby_001/apnea-detection/window` | `camera_data_available: true` |
 | SVS audio self-test | `python pi_services/svs/audio_svs_controller.py 5` | No errors, vibration felt/heard |
+| Termination self-test | `TERMINATION_ENABLED=true python -m pi_services.termination.termination_actuator_controller --device plughw:2,0 --freq 250 --amp 0.15 --duration 4` | No errors, short burst felt/heard |
 | Camera JSON output | `camera_respiration_service.py --json-output` | `breathing_detected`, `mean_rr`, `max_pause_sec` in output |

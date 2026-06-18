@@ -1,29 +1,39 @@
 """
-NeoGuard Apnea Prevention State Machine (v2 — SVS + Rescue)
-============================================================
+NeoGuard Apnea Prevention State Machine (v3 — SVS + Termination)
+==================================================================
 
-Implements the apnea prevention and rescue vibration behaviour:
+Implements the apnea prevention and termination behaviour:
 
-SVS (Smart Vibratory Stimulation) — Preventive:
+SVS (Smart Vibratory Stimulation) — PREVENTIVE:
   When the ML model predicts MEDIUM or HIGH apnea risk:
-  1. Start SVS session on 4 motors (10 min default, stochastic pattern).
+  1. Start SVS session on 4 LRA actuators (10 min default, stochastic pattern).
   2. During the session, vibrators alternate ON/OFF.
   3. Continue monitoring sensors and writing to InfluxDB.
   4. Do NOT restart the timer on repeated elevated predictions.
   5. After session completes, enter cooldown (5 min default).
+  Driven by AudioSVSController (pi_services/svs/audio_svs_controller.py).
+  SVS is NEVER used for confirmed apnea.
 
-Rescue Vibration — Reactive (triggered by confirmed apnea):
-  1. Immediately STOP any active SVS session.
-  2. Start rescue vibration on 1 motor (20 sec, constant high-frequency).
-  3. After 20 seconds, stop rescue and recheck breathing.
+Termination — REACTIVE (triggered by CONFIRMED apnea, i.e. rule-based
+detection, not prediction):
+  1. Immediately STOP any active SVS session — SVS and termination never
+     run at the same time.
+  2. Start a short fixed-frequency termination burst (default 4s @ 250Hz).
+  3. After the burst, stop and recheck breathing.
   4. Priority: Detection ALWAYS overrides Prediction.
+  Driven by TerminationActuatorController
+  (pi_services/termination/termination_actuator_controller.py) — a
+  physically/logically separate actuator path from SVS, NOT "SVS at a
+  stronger amplitude".
 
-States:
+States (state names kept as RESCUE_* for frontend/API/test backward
+compatibility — they now represent the TERMINATION phase, not an SVS
+rescue):
   IDLE              → Waiting. Ready to accept trigger.
   SVS_ACTIVE        → SVS prevention session in progress.
   SVS_COOLDOWN      → Post-SVS cooldown. Cannot retrigger SVS.
-  RESCUE_ACTIVE     → Rescue vibration in progress (confirmed apnea).
-  EMERGENCY_STOPPED → Post-rescue / awaiting clinical acknowledgement.
+  RESCUE_ACTIVE     → Termination burst in progress (confirmed apnea).
+  EMERGENCY_STOPPED → Post-termination / awaiting clinical acknowledgement.
   DISABLED          → Prevention system is disabled by config.
 
 This module is non-blocking. It uses a time-checking approach
@@ -65,8 +75,12 @@ class ApneaPreventionManager:
         config: NeoGuardConfig instance.
         vibration_controller: Optional AudioSVSController (or compatible
             duck-typed object exposing start_prevention/stop_prevention/
-            start_rescue/stop_rescue/stop_all) driving the MAX98357A + LRA
-            mattress actuators.
+            stop_all) driving the MAX98357A + LRA prevention actuators.
+            Used ONLY for SVS prevention, never for confirmed apnea.
+        termination_controller: Optional TerminationActuatorController (or
+            compatible duck-typed object exposing start_termination/
+            stop_termination/stop_all) driving the confirmed-apnea
+            termination burst. Used ONLY for confirmed apnea, never for SVS.
         clock: A callable that returns the current time as a float
                (seconds since epoch). Defaults to time.time.
         on_event: Optional callback for logging events. Called with
@@ -78,6 +92,7 @@ class ApneaPreventionManager:
         actuator_driver,
         config,
         vibration_controller=None,
+        termination_controller=None,
         clock: Optional[Callable[[], float]] = None,
         on_event: Optional[Callable] = None,
     ):
@@ -86,6 +101,7 @@ class ApneaPreventionManager:
         self._driver = actuator_driver
         self._cfg = config
         self._vibration_controller = vibration_controller
+        self._termination_controller = termination_controller
         self._clock = clock or _time.time
         self._on_event = on_event
 
@@ -114,6 +130,8 @@ class ApneaPreventionManager:
         self._driver.set_vibrators(False)
         if self._vibration_controller:
             self._vibration_controller.stop_all()
+        if self._termination_controller:
+            self._termination_controller.stop_all()
 
     # ------------------------------------------------------------------
     # Public API
@@ -140,6 +158,7 @@ class ApneaPreventionManager:
             "prevention_state": self._state.value,
             "svs_active": self._svs_vibration_active,
             "rescue_active": self._rescue_active,
+            "termination_active": self._rescue_active,
             "vibration_active": self._svs_vibration_active or self._rescue_active,
             "svs_remaining_sec": round(svs_remaining, 1),
             "cooldown_remaining_sec": round(cooldown_remaining, 1),
@@ -154,7 +173,7 @@ class ApneaPreventionManager:
 
     @property
     def vibration_active(self) -> bool:
-        """True if any vibration (SVS or rescue) is currently running."""
+        """True if SVS prevention or the termination burst is currently running."""
         return self._svs_vibration_active or self._rescue_active
 
     @property
@@ -163,6 +182,12 @@ class ApneaPreventionManager:
 
     @property
     def rescue_active(self) -> bool:
+        """Kept for backward compatibility — see termination_active."""
+        return self._rescue_active
+
+    @property
+    def termination_active(self) -> bool:
+        """True if the confirmed-apnea termination burst is currently running."""
         return self._rescue_active
 
     def on_apnea_prediction(self, risk_level: str, probability: float) -> None:
@@ -224,19 +249,23 @@ class ApneaPreventionManager:
 
     def on_confirmed_apnea(self) -> None:
         """
-        Called when a confirmed apnea event is detected.
-        Priority rule: Immediately stops SVS and starts RESCUE.
+        Called when a confirmed apnea event is detected (rule-based
+        detection, NOT a risk prediction).
+
+        Priority rule: Immediately stops SVS prevention (if active) and
+        starts the TERMINATION burst via TerminationActuatorController.
+        SVS and termination are mutually exclusive — they never run together.
         """
         logger.warning("[PREVENTION] CONFIRMED APNEA — priority override")
 
-        # Step 1: Stop any active SVS
+        # Step 1: Stop any active SVS prevention
         if self._state == PreventionState.SVS_ACTIVE:
             self._stop_svs()
             self._emit_event("SVS_SESSION_CANCELLED", {
                 "reason": "confirmed_apnea_override",
             })
 
-        # Step 2: Start rescue vibration
+        # Step 2: Start termination burst
         self._start_rescue()
 
     def on_rescue_recheck(self, breathing_restored: bool) -> None:
@@ -404,56 +433,63 @@ class ApneaPreventionManager:
             self._emit_event("SVS_COOLDOWN_COMPLETED", {})
 
     # ------------------------------------------------------------------
-    # Rescue Internal Methods
+    # Termination Internal Methods (confirmed apnea — NOT SVS)
     # ------------------------------------------------------------------
 
     def _start_rescue(self) -> None:
-        """Begin rescue vibration (confirmed apnea response)."""
+        """
+        Begin the termination burst (confirmed apnea response).
+
+        Named _start_rescue for backward compatibility with the RESCUE_*
+        state names, but this drives TerminationActuatorController, not
+        AudioSVSController.
+        """
         now = self._clock()
 
         self._state = PreventionState.RESCUE_ACTIVE
         self._rescue_start_time = now
-        self._rescue_end_time = now + self._cfg.RESCUE_VIBRATION_DURATION_SEC
+        self._rescue_end_time = now + self._cfg.TERMINATION_DURATION_SEC
         self._rescue_active = True
 
-        # Activate rescue motor
+        # Activate termination actuator (driver flag kept for dashboard
+        # compatibility — it does not itself drive any hardware here).
         self._driver.set_vibrators(True)
-        if self._vibration_controller:
-            self._vibration_controller.start_rescue()
+        if self._termination_controller:
+            self._termination_controller.start_termination()
 
         logger.warning(
-            f"[PREVENTION] RESCUE vibration STARTED "
-            f"(duration={self._cfg.RESCUE_VIBRATION_DURATION_SEC}s)"
+            f"[PREVENTION] TERMINATION burst STARTED "
+            f"(duration={self._cfg.TERMINATION_DURATION_SEC}s)"
         )
 
         self._emit_event("RESCUE_STARTED", {
-            "rescue_duration_sec": self._cfg.RESCUE_VIBRATION_DURATION_SEC,
+            "rescue_duration_sec": self._cfg.TERMINATION_DURATION_SEC,
             "reason": "confirmed_apnea",
         })
 
     def _tick_rescue(self, now: float) -> None:
-        """Check if rescue vibration timer has expired."""
+        """Check if the termination burst timer has expired."""
         if self._rescue_end_time and now >= self._rescue_end_time:
             self._stop_rescue()
 
-            logger.info("[PREVENTION] RESCUE vibration COMPLETED — awaiting recheck")
+            logger.info("[PREVENTION] TERMINATION burst COMPLETED — awaiting recheck")
 
             self._emit_event("RESCUE_COMPLETED", {
-                "duration_sec": self._cfg.RESCUE_VIBRATION_DURATION_SEC,
+                "duration_sec": self._cfg.TERMINATION_DURATION_SEC,
             })
 
-            # After rescue, enter EMERGENCY_STOPPED awaiting recheck/acknowledgement
+            # After termination, enter EMERGENCY_STOPPED awaiting recheck/acknowledgement
             self._state = PreventionState.EMERGENCY_STOPPED
             self._emit_event("RESCUE_RECHECK_NEEDED", {
-                "message": "Rescue vibration completed. Recheck breathing status.",
+                "message": "Termination burst completed. Recheck breathing status.",
             })
 
     def _stop_rescue(self) -> None:
-        """Stop rescue vibration and reset rescue state vars."""
+        """Stop the termination burst and reset its state vars."""
         self._rescue_active = False
         self._driver.set_vibrators(False)
-        if self._vibration_controller:
-            self._vibration_controller.stop_rescue()
+        if self._termination_controller:
+            self._termination_controller.stop_termination()
         self._rescue_start_time = None
         self._rescue_end_time = None
 

@@ -36,6 +36,9 @@ class ActuatorState:
     humidifier: bool = False
     svs_active: bool = False
     rescue_active: bool = False
+    # Confirmed-apnea termination burst (TerminationActuatorController),
+    # distinct from svs_active. See pi_services/termination/.
+    termination_active: bool = False
     last_change_time: Optional[str] = None
 
     def to_dict(self) -> dict:
@@ -47,6 +50,7 @@ class ActuatorState:
             "humidifier": self.humidifier,
             "svs_active": self.svs_active,
             "rescue_active": self.rescue_active,
+            "termination_active": self.termination_active,
             "last_change_time": self.last_change_time,
         }
 
@@ -241,8 +245,10 @@ class RaspberryPiGPIOActuatorDriver(ActuatorDriver):
             GPIO.setwarnings(False)
 
             # Setup all pins as output
-            # NOTE: Vibration (prevention + rescue) is controlled via I2S audio
-            # (AudioSVSController -> MAX98357A -> LRA actuators), NOT GPIO.
+            # NOTE: Vibration is controlled via I2S/ALSA audio, NEVER GPIO:
+            #   - SVS prevention:        AudioSVSController -> MAX98357A -> LRA
+            #   - Confirmed-apnea burst: TerminationActuatorController ->
+            #                            MAX98357A -> VLV101040A LRA
             # Only heater, fan, humidifier, and buzzer use GPIO.
             pins = [
                 config.GPIO_PIN_HEATER,
@@ -293,8 +299,9 @@ class RaspberryPiGPIOActuatorDriver(ActuatorDriver):
     def set_vibrators(self, enabled: bool) -> None:
         if enabled != self._vibrators:
             self._vibrators = enabled
-            # Vibration is controlled via AudioSVSController (I2S), not GPIO.
-            # This flag only tracks state for ActuatorState reporting.
+            # Vibration (SVS prevention or termination burst) is controlled
+            # via I2S/ALSA audio (AudioSVSController / TerminationActuatorController),
+            # never GPIO. This flag only tracks state for ActuatorState reporting.
             self._record_change("vibrators", enabled)
 
     def set_heater(self, enabled: bool) -> None:

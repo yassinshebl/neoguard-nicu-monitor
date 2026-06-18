@@ -4,13 +4,19 @@ NeoGuard Central Control System State Singletons
 
 All shared stateful objects (actuator driver, prevention manager,
 breathing monitor, thermal controller, humidity monitor, sepsis advisory,
-SVS audio vibration controller) are managed here.
+SVS audio vibration controller, termination actuator controller) are
+managed here.
+
+SVS (svs_controller) is PREVENTION ONLY. Termination (termination_controller)
+is the separate, independent confirmed-apnea actuator path. They are never
+the same object and never substitute for each other.
 
 DEPLOYMENT ROLE SAFETY
 ----------------------
-On the SERVER, hardware singletons (driver, svs_controller, prevention_manager,
-thermal_controller, humidity_monitor) default to safe simulation instances that
-never touch GPIO or audio devices. The full hardware initialization only happens
+On the SERVER, hardware singletons (driver, svs_controller,
+termination_controller, prevention_manager, thermal_controller,
+humidity_monitor) default to safe simulation/no-op instances that never
+touch GPIO or audio devices. The full hardware initialization only happens
 when initialize_hardware() is explicitly called — which main.py only does when
 DEPLOYMENT_ROLE=raspberry_pi AND ENABLE_CONTROL_LOOP=true.
 
@@ -24,6 +30,7 @@ from backend import config
 from backend.neoguard_config import cfg
 from backend.actuators.driver import create_actuator_driver, SimulationActuatorDriver
 from pi_services.svs.audio_svs_controller import AudioSVSController
+from pi_services.termination.termination_actuator_controller import TerminationActuatorController
 from backend.control.apnea_prevention import ApneaPreventionManager
 from backend.control.breathing_monitor import BreathingMonitor
 from backend.control.thermal_controller import ThermalController
@@ -64,6 +71,11 @@ driver = SimulationActuatorDriver()
 # Safe by construction: AudioSVSController is a no-op unless SVS_AUDIO_ENABLED=true,
 # which is only set on the Raspberry Pi (.env.pi.example), never on the server.
 svs_controller = AudioSVSController()
+# Safe by construction: TerminationActuatorController is a no-op unless
+# TERMINATION_ENABLED=true, which is only set on the Raspberry Pi, never on
+# the server. This is a separate object from svs_controller — it drives the
+# confirmed-apnea burst, not SVS prevention.
+termination_controller = TerminationActuatorController()
 
 # Track whether hardware was initialized
 _hardware_initialized = False
@@ -89,17 +101,18 @@ def handle_prevention_event(event_type: str, details: dict):
     elif event_type == "SVS_COOLDOWN_COMPLETED":
         message = "SVS prevention cooldown completed, returning to IDLE"
 
-    # Rescue events
+    # Termination events (confirmed apnea — NOT SVS; state names kept as
+    # RESCUE_* for backward compatibility with frontend/tests)
     elif event_type == "RESCUE_STARTED":
-        message = f"RESCUE vibration started — confirmed apnea (duration {details.get('rescue_duration_sec', 20)}s)"
+        message = f"TERMINATION burst started — confirmed apnea (duration {details.get('rescue_duration_sec', 4)}s)"
     elif event_type == "RESCUE_COMPLETED":
-        message = "RESCUE vibration completed — recheck breathing"
+        message = "TERMINATION burst completed — recheck breathing"
     elif event_type == "RESCUE_RECHECK_NEEDED":
-        message = "RESCUE: Recheck breathing status after vibration"
+        message = "TERMINATION: Recheck breathing status after burst"
     elif event_type == "RESCUE_BREATHING_RESTORED":
-        message = "Breathing restored after rescue vibration"
+        message = "Breathing restored after termination burst"
     elif event_type == "RESCUE_BREATHING_NOT_RESTORED":
-        message = "WARNING: Breathing NOT restored after rescue — immediate intervention required"
+        message = "WARNING: Breathing NOT restored after termination — immediate intervention required"
 
     # Legacy compatibility
     elif event_type == "PREVENTION_SESSION_STARTED":
@@ -139,6 +152,7 @@ def handle_prevention_event(event_type: str, details: dict):
 prevention_manager = ApneaPreventionManager(
     driver, cfg,
     vibration_controller=svs_controller,
+    termination_controller=termination_controller,
     on_event=handle_prevention_event,
 )
 breathing_monitor = BreathingMonitor(cfg)
@@ -152,14 +166,20 @@ def initialize_hardware():
     Replace default simulation singletons with real hardware drivers.
 
     Called ONLY when DEPLOYMENT_ROLE=raspberry_pi AND ENABLE_CONTROL_LOOP=true.
-    This is the only code path that can create a RaspberryPiGPIOActuatorDriver
-    or start real audio output via AudioSVSController.
+    This is the only code path that can create a RaspberryPiGPIOActuatorDriver,
+    start real audio output via AudioSVSController, or play a real termination
+    burst via TerminationActuatorController.
 
     Prevention vibration hardware (real deployment):
         Raspberry Pi 5 -> I2S -> 4 x MAX98357A -> 4 x LRA actuators
         Controlled by AudioSVSController (SVS_AUDIO_ENABLED=true in .env.pi)
+
+    Termination hardware (confirmed apnea, real deployment):
+        Raspberry Pi 5 -> ALSA/I2S -> MAX98357A -> VLV101040A LRA actuator
+        Controlled by TerminationActuatorController (TERMINATION_ENABLED=true
+        in .env.pi). This is independent of AudioSVSController/SVS.
     """
-    global driver, svs_controller, prevention_manager, thermal_controller, humidity_monitor, _hardware_initialized
+    global driver, svs_controller, termination_controller, prevention_manager, thermal_controller, humidity_monitor, _hardware_initialized
 
     if _hardware_initialized:
         logger.warning("[SYSTEM-STATE] initialize_hardware() called more than once — skipping")
@@ -170,7 +190,7 @@ def initialize_hardware():
     # Create real actuator driver (GPIO or simulation based on SIMULATION_MODE/GPIO_ENABLED)
     driver = create_actuator_driver(cfg)
 
-    # AudioSVSController — the only prevention/rescue vibration driver on the Pi.
+    # AudioSVSController — the only PREVENTION vibration driver on the Pi.
     # It is a safe no-op internally unless SVS_AUDIO_ENABLED=true.
     svs_controller = AudioSVSController()
     logger.info(
@@ -179,10 +199,22 @@ def initialize_hardware():
         f"freq=[{svs_controller.freq_min},{svs_controller.freq_max}] Hz)"
     )
 
+    # TerminationActuatorController — the only confirmed-apnea TERMINATION
+    # driver on the Pi. It is a safe no-op internally unless
+    # TERMINATION_ENABLED=true. Independent of svs_controller.
+    termination_controller = TerminationActuatorController()
+    logger.info(
+        f"[SYSTEM-STATE] TerminationActuatorController initialised "
+        f"(enabled={termination_controller.enabled}, device={termination_controller.alsa_device}, "
+        f"freq={termination_controller.frequency_hz} Hz, "
+        f"amp={termination_controller.amplitude})"
+    )
+
     # Rebuild control objects with the real driver
     prevention_manager = ApneaPreventionManager(
         driver, cfg,
         vibration_controller=svs_controller,
+        termination_controller=termination_controller,
         on_event=handle_prevention_event,
     )
     thermal_controller = ThermalController(driver, cfg)
