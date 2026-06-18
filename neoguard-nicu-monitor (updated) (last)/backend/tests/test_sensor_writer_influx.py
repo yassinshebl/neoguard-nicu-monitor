@@ -93,11 +93,11 @@ def test_influx_writer_build_points_hr_spo2_as_integers():
         vitals_point = next((p for p in points if p.measurement == "physiological_vitals"), None)
         assert vitals_point is not None
         
-        assert isinstance(vitals_point.fields["heart_rate"], int)
-        assert vitals_point.fields["heart_rate"] == 138
+        assert isinstance(vitals_point.fields["heart_rate"], float)
+        assert vitals_point.fields["heart_rate"] == 138.0
         
-        assert isinstance(vitals_point.fields["spo2"], int)
-        assert vitals_point.fields["spo2"] == 97
+        assert isinstance(vitals_point.fields["spo2"], float)
+        assert vitals_point.fields["spo2"] == 97.0
 
 
 def test_influx_writer_build_points_temp_humidity_as_floats():

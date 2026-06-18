@@ -444,10 +444,10 @@ class InfluxWriter:
 
         has_vitals_field = False
         if hr is not None:
-            vitals = vitals.field("heart_rate", int(round(float(hr))))
+            vitals = vitals.field("heart_rate", float(int(round(float(hr)))))
             has_vitals_field = True
         if spo2 is not None:
-            vitals = vitals.field("spo2", int(round(float(spo2))))
+            vitals = vitals.field("spo2", float(int(round(float(spo2)))))
             has_vitals_field = True
         if skin_temp_c is not None:
             vitals = vitals.field("skin_temp", float(skin_temp_c))

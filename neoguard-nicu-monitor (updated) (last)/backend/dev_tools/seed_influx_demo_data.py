@@ -82,11 +82,11 @@ def seed_scenario(scenario: str, minutes: int):
             
         # Build physiological vitals point
         vitals_point = Point("physiological_vitals").tag("patient_id", config.PATIENT_ID).tag("incubator_id", "incubator_01").time(pt_time)
-        vitals_point = vitals_point.field("heart_rate", int(round(hr)))
-        vitals_point = vitals_point.field("respiration_rate", int(round(rr)))
+        vitals_point = vitals_point.field("heart_rate", float(int(round(hr))))
+        vitals_point = vitals_point.field("respiration_rate", float(int(round(rr))))
         vitals_point = vitals_point.field("skin_temp", float(skin_temp))
         if spo2 is not None:
-            vitals_point = vitals_point.field("spo2", int(round(spo2)))
+            vitals_point = vitals_point.field("spo2", float(int(round(spo2))))
             
         # Build incubator environment point
         env_point = Point("incubator_environment").tag("incubator_id", "incubator_01").time(pt_time)
