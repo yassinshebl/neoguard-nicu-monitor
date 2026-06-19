@@ -102,6 +102,8 @@ class TestHumidifierActuator:
     def test_no_driver_monitoring_only(self):
         """Without a driver, the monitor just classifies status."""
         config = NeoGuardConfig()
+        config.HUMIDITY_LOW_THRESHOLD = 40.0
+        config.HUMIDITY_HIGH_THRESHOLD = 70.0
         monitor = HumidityMonitor(config, actuator_driver=None)
         result = monitor.process_humidity(35.0)
         assert result["humidity_status"] == "Warning Low"

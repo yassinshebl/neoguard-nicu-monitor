@@ -9,12 +9,24 @@ import logging
 from datetime import datetime, timezone
 from backend.db import influx_client
 from backend.ml import model_loader, feature_extraction
+from backend.neoguard_config import cfg
 
 logger = logging.getLogger(__name__)
+
+# Heuristic minimum number of points required in the apnea window before
+# trusting a prediction. Not a clinical constant — just a guard against
+# running the model on a single stale/sparse blip of data.
+MIN_APNEA_WINDOW_POINTS = 3
+
 
 def predict_apnea(patient_id: str, window_minutes: float = 7.5) -> dict:
     """
     Run Apnea prediction for a patient over a sliding window.
+
+    Refuses to run (success=False) if the window has no data, the latest
+    data is stale (> cfg.VITALS_FRESHNESS_WINDOW_SEC old), or there aren't
+    enough points to trust a result — instead of silently predicting from
+    NaN-imputed/fabricated features.
     """
     bundle = model_loader.load_apnea_model()
     if not bundle:
@@ -22,16 +34,45 @@ def predict_apnea(patient_id: str, window_minutes: float = 7.5) -> dict:
             "success": False,
             "error": "Apnea ML model not loaded."
         }
-        
+
     feature_cols = bundle["feature_cols"]
     model = bundle["model"]
     imputer = bundle.get("imputer")
     scaler = bundle.get("scaler")
     threshold = bundle.get("threshold", 0.5)
-    
+
     # Query window data
     points = influx_client.query_sensor_window(patient_id, int(window_minutes))
-    
+    window_points = len(points)
+    data_status = feature_extraction.assess_window_data_status(
+        points, cfg.VITALS_FRESHNESS_WINDOW_SEC
+    )
+
+    if data_status == "missing":
+        return {
+            "success": False,
+            "error": "No fresh sensor data available for prediction.",
+            "data_status": "missing",
+            "window_points": 0,
+        }
+    if data_status == "stale":
+        return {
+            "success": False,
+            "error": "Sensor data is stale; prediction skipped.",
+            "data_status": "stale",
+            "window_points": window_points,
+        }
+    if window_points < MIN_APNEA_WINDOW_POINTS:
+        return {
+            "success": False,
+            "error": (
+                f"Insufficient data in apnea window: {window_points} point(s), "
+                f"need at least {MIN_APNEA_WINDOW_POINTS}."
+            ),
+            "data_status": data_status,
+            "window_points": window_points,
+        }
+
     # Preprocess & Extract features
     features = feature_extraction.extract_apnea_features(points, feature_cols)
     
@@ -71,7 +112,9 @@ def predict_apnea(patient_id: str, window_minutes: float = 7.5) -> dict:
             "status": status,
             "action": action,
             "threshold_used": threshold,
-            "feature_quality": features.get("feature_quality", {})
+            "feature_quality": features.get("feature_quality", {}),
+            "data_status": data_status,
+            "window_points": window_points,
         }
     except Exception as e:
         logger.error(f"Inference error in Apnea model: {e}")

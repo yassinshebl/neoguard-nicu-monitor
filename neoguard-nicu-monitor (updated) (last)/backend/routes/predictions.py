@@ -4,7 +4,9 @@ from pathlib import Path
 # Auto-inject parent directory to PYTHONPATH to prevent package resolution errors
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+import math
 import json
+from pathlib import Path as _Path
 from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, HTTPException
@@ -12,8 +14,9 @@ from pydantic import BaseModel
 from influxdb_client import Point
 from influxdb_client.client.write_api import SYNCHRONOUS
 from backend import config
+from backend.neoguard_config import cfg
 from backend.db import influx_client
-from backend.ml import apnea_service, sepsis_service
+from backend.ml import apnea_service, sepsis_service, model_loader, feature_extraction
 
 router = APIRouter()
 
@@ -31,6 +34,9 @@ def store_prediction_in_influx(patient_id: str, apnea_res: Optional[dict], sepsi
     now = datetime.now(timezone.utc)
     points = []
     
+    # Only successful predictions are ever written — failed/skipped
+    # predictions (missing/stale data, model not loaded, inference error)
+    # must never be stored as if they were real model results (Part 4).
     if apnea_res and apnea_res.get("success"):
         apnea_point = (
             Point("apnea_predictions")
@@ -42,10 +48,12 @@ def store_prediction_in_influx(patient_id: str, apnea_res: Optional[dict], sepsi
             .field("status", apnea_res["status"])
             .field("threshold_used", float(apnea_res["threshold_used"]))
             .field("feature_quality_json", json.dumps(apnea_res.get("feature_quality", {})))
+            .field("window_points", int(apnea_res.get("window_points", 0)))
+            .field("data_status", apnea_res.get("data_status", "present"))
             .time(now)
         )
         points.append(apnea_point)
-        
+
     if sepsis_res and sepsis_res.get("success"):
         sepsis_point = (
             Point("sepsis_predictions")
@@ -58,6 +66,8 @@ def store_prediction_in_influx(patient_id: str, apnea_res: Optional[dict], sepsi
             .field("recommendation", sepsis_res["clinical_recommendation"])
             .field("contributors_json", json.dumps(sepsis_res.get("main_contributors", [])))
             .field("feature_quality_json", json.dumps(sepsis_res.get("feature_quality", {})))
+            .field("window_points", int(sepsis_res.get("window_points", 0)))
+            .field("data_status", sepsis_res.get("data_status", "present"))
             .time(now)
         )
         points.append(sepsis_point)
@@ -133,6 +143,8 @@ def get_latest_predictions(patient_id: str):
                     "status": vals.get("status"),
                     "threshold_used": float(vals.get("threshold_used")) if vals.get("threshold_used") is not None else 0.3,
                     "feature_quality": json.loads(vals.get("feature_quality_json", "{}")),
+                    "window_points": int(vals.get("window_points")) if vals.get("window_points") is not None else None,
+                    "data_status": vals.get("data_status", "present"),
                     "timestamp": t_val.isoformat() if hasattr(t_val, "isoformat") else (str(t_val) if t_val else None),
                 }
                 break
@@ -163,6 +175,8 @@ def get_latest_predictions(patient_id: str):
                     "clinical_recommendation": vals.get("recommendation"),
                     "main_contributors": json.loads(vals.get("contributors_json", "[]")),
                     "feature_quality": json.loads(vals.get("feature_quality_json", "{}")),
+                    "window_points": int(vals.get("window_points")) if vals.get("window_points") is not None else None,
+                    "data_status": vals.get("data_status", "present"),
                     "timestamp": t_val.isoformat() if hasattr(t_val, "isoformat") else (str(t_val) if t_val else None),
                 }
                 break
@@ -170,9 +184,86 @@ def get_latest_predictions(patient_id: str):
         print(f"Error querying latest sepsis prediction: {e}")
         
     client.close()
-    
+
     return {
         "patient_id": patient_id,
         "apnea": apnea_res,
         "sepsis": sepsis_res
+    }
+
+
+@router.get("/api/patients/{patient_id}/predictions/debug")
+def predictions_debug(patient_id: str):
+    """
+    Dev-only diagnostic endpoint for the ML pipeline. READ-ONLY — does not
+    run actuators, does not write predictions, does not modify any state.
+
+    Guarded by ENABLE_SCENARIO_TESTING or ENABLE_DEBUG_ENDPOINTS — returns
+    404 otherwise so this never leaks into a real clinical deployment by
+    accident. Never returns the Influx token or any other secret.
+    """
+    if not (cfg.ENABLE_SCENARIO_TESTING or cfg.ENABLE_DEBUG_ENDPOINTS):
+        raise HTTPException(status_code=404, detail="Not found")
+
+    apnea_bundle = model_loader.load_apnea_model()
+    sepsis_bundle = model_loader.load_sepsis_model()
+
+    apnea_window_points = influx_client.query_sensor_window(patient_id, 8)
+    sepsis_window_points = influx_client.query_sensor_window(patient_id, 360)
+    latest_vitals = influx_client.query_latest_sensor_values(patient_id)
+
+    def _missing_count(points, feature_cols):
+        if not feature_cols:
+            return None
+        features = feature_extraction.extract_apnea_features(points, feature_cols)
+        return sum(
+            1 for col in feature_cols
+            if features.get(col) is None or (
+                isinstance(features.get(col), float) and math.isnan(features[col])
+            )
+        )
+
+    apnea_feature_cols = apnea_bundle.get("feature_cols", []) if apnea_bundle else []
+    sepsis_feature_cols = sepsis_bundle.get("feature_cols", []) if sepsis_bundle else []
+
+    latest_predictions = get_latest_predictions(patient_id)
+
+    return {
+        "patient_id": patient_id,
+        "influx": {
+            # Never include the token.
+            "url": config.INFLUX_URL,
+            "org": config.INFLUX_ORG,
+            "bucket": config.INFLUX_BUCKET,
+        },
+        "models": {
+            "apnea_model_path_exists": _Path(config.APNEA_MODEL_PATH).exists(),
+            "sepsis_model_path_exists": _Path(config.SEPSIS_MODEL_PATH).exists(),
+            "apnea_model_loaded": apnea_bundle is not None,
+            "sepsis_model_loaded": sepsis_bundle is not None,
+        },
+        "apnea_window": {
+            "window_points": len(apnea_window_points),
+            "feature_names": apnea_feature_cols,
+            "missing_feature_count": _missing_count(apnea_window_points, apnea_feature_cols),
+        },
+        "sepsis_window": {
+            "window_points": len(sepsis_window_points),
+            "feature_names": sepsis_feature_cols,
+            "missing_feature_count": _missing_count(sepsis_window_points, sepsis_feature_cols),
+        },
+        "latest_sensor": {
+            "timestamp": latest_vitals.get("timestamp"),
+            "data_status": latest_vitals.get("data_status"),
+        },
+        "latest_stored_predictions": {
+            "apnea": {
+                "timestamp": (latest_predictions.get("apnea") or {}).get("timestamp"),
+                "values": latest_predictions.get("apnea"),
+            },
+            "sepsis": {
+                "timestamp": (latest_predictions.get("sepsis") or {}).get("timestamp"),
+                "values": latest_predictions.get("sepsis"),
+            },
+        },
     }

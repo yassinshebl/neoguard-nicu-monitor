@@ -141,11 +141,15 @@ async def run_system_control_loop(interval_sec: float = 3.0):
             )
 
             # 4b. Run live apnea detection service (separate from breathing monitor)
+            # Thresholds come from the active THRESHOLD_PROFILE (bench_23yo_servo
+            # by default during lab testing, clinical_neonatal for the real
+            # deployment) — see backend/threshold_profiles.py.
             detection_result = detect_apnea_live(
                 time_since_last_breath_sec=pause,
                 max_pause_sec=breath_status["key_values"].get("max_pause_sec", pause),
                 heart_rate=hr,
                 spo2=spo2,
+                profile=cfg.active_profile,
             )
             detection_result["patient_id"] = patient_id
             update_latest_detection(detection_result)
@@ -187,39 +191,54 @@ async def run_system_control_loop(interval_sec: float = 3.0):
             elif breath_status["confirmed_apnea"]:
                 if system_state.prevention_manager.state.value not in ("EMERGENCY_STOPPED", "RESCUE_ACTIVE"):
                     system_state.prevention_manager.on_confirmed_apnea()
-            else:
-                # If not in apnea/emergency, check predictions to trigger SVS
-                if system_state.sim_state.simulated_apnea and pause < 10.0:
-                    # In simulation, trigger high risk immediately
-                    if system_state.prevention_manager.state.value == "IDLE":
-                        system_state.prevention_manager.on_apnea_prediction(
-                            risk_level="high", probability=0.85
-                        )
-                else:
-                    # Fix 6: Scheduled prediction — ACTUALLY RUN ML inference
-                    if now - last_apnea_prediction_time >= cfg.APNEA_PREDICTION_INTERVAL_SEC:
-                        last_apnea_prediction_time = now
-                        try:
-                            apnea_pred = apnea_service.predict_apnea(
-                                patient_id, window_minutes=7.5
-                            )
-                            if apnea_pred and apnea_pred.get("success"):
-                                # Store in InfluxDB for dashboard/history
-                                store_prediction_in_influx(patient_id, apnea_pred, None)
-                                # Feed into prevention state machine
-                                system_state.prevention_manager.on_apnea_prediction(
-                                    risk_level=apnea_pred["status"],
-                                    probability=apnea_pred["probability"],
-                                )
-                                logger.info(
-                                    f"[SYSTEM-LOOP] Apnea prediction: "
-                                    f"{apnea_pred['status']} (prob={apnea_pred['probability']:.3f})"
-                                )
-                        except Exception as e:
-                            logger.debug(f"[SYSTEM-LOOP] Apnea prediction skipped: {e}")
+            elif system_state.sim_state.simulated_apnea and pause < 10.0:
+                # In simulation, trigger high risk immediately (dev/test shortcut —
+                # does not call the real ML model, so it's kept separate from the
+                # scheduled prediction below).
+                if system_state.prevention_manager.state.value == "IDLE":
+                    system_state.prevention_manager.on_apnea_prediction(
+                        risk_level="high", probability=0.85
+                    )
 
             # Tick prevention state machine
             system_state.prevention_manager.tick()
+
+            # 5a. Fix 6 / Fix 7: Scheduled apnea ML prediction — ACTUALLY RUN ML
+            # inference. Runs independently of confirmed-apnea/rescue/emergency
+            # state (previously this was nested inside the rescue if/elif/else
+            # above and got skipped whenever apnea was confirmed — exactly when
+            # you'd most want fresh predictions). apnea_service.predict_apnea()
+            # itself refuses to run on missing/stale/insufficient data (Part 4),
+            # so no extra staleness check is needed here. Skipped only during
+            # the simulated-apnea dev/test shortcut above, to avoid the fake
+            # simulated trigger and a real model call fighting each other.
+            if not (system_state.sim_state.simulated_apnea and pause < 10.0):
+                if now - last_apnea_prediction_time >= cfg.APNEA_PREDICTION_INTERVAL_SEC:
+                    last_apnea_prediction_time = now
+                    try:
+                        apnea_pred = apnea_service.predict_apnea(
+                            patient_id, window_minutes=7.5
+                        )
+                        if apnea_pred and apnea_pred.get("success"):
+                            # Store in InfluxDB for dashboard/history
+                            store_prediction_in_influx(patient_id, apnea_pred, None)
+                            # Feed into prevention state machine (on_apnea_prediction
+                            # itself ignores the trigger if RESCUE_ACTIVE/DISABLED/etc.)
+                            system_state.prevention_manager.on_apnea_prediction(
+                                risk_level=apnea_pred["status"],
+                                probability=apnea_pred["probability"],
+                            )
+                            logger.info(
+                                f"[SYSTEM-LOOP] Apnea prediction: "
+                                f"{apnea_pred['status']} (prob={apnea_pred['probability']:.3f})"
+                            )
+                        else:
+                            logger.debug(
+                                f"[SYSTEM-LOOP] Apnea prediction skipped/failed: "
+                                f"{apnea_pred.get('error') if apnea_pred else 'no result'}"
+                            )
+                    except Exception as e:
+                        logger.debug(f"[SYSTEM-LOOP] Apnea prediction skipped: {e}")
 
             # 5c. Automatic post-termination breathing recheck (Fix: emergency
             # auto-reset). Once the termination burst completes, the manager
@@ -238,7 +257,12 @@ async def run_system_control_loop(interval_sec: float = 3.0):
                     breathing_restored=not still_confirmed
                 )
 
-            # 5b. Fix 6: Scheduled sepsis prediction — ACTUALLY RUN ML inference
+            # 5b. Fix 6 / Fix 7: Scheduled sepsis prediction — ACTUALLY RUN ML
+            # inference. Runs unconditionally at the top level of the loop
+            # (NOT nested under any rescue/emergency/confirmed-apnea branch),
+            # so it is never accidentally blocked by emergency state.
+            # predict_sepsis() itself refuses to run on missing/stale data
+            # (Part 4) and only stores a result when success=True.
             if now - last_sepsis_prediction_time >= cfg.SEPSIS_PREDICTION_INTERVAL_SEC:
                 last_sepsis_prediction_time = now
                 try:
@@ -253,6 +277,11 @@ async def run_system_control_loop(interval_sec: float = 3.0):
                             f"[SYSTEM-LOOP] Sepsis prediction: "
                             f"{sepsis_pred.get('risk_level', 'unknown')} "
                             f"({sepsis_pred.get('physiological_deterioration_percentage', 0):.1f}%)"
+                        )
+                    else:
+                        logger.debug(
+                            f"[SYSTEM-LOOP] Sepsis prediction skipped/failed: "
+                            f"{sepsis_pred.get('error') if sepsis_pred else 'no result'}"
                         )
                 except Exception as e:
                     logger.debug(f"[SYSTEM-LOOP] Sepsis prediction update skipped: {e}")

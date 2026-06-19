@@ -9,6 +9,7 @@ import logging
 from datetime import datetime, timezone
 from backend.db import influx_client
 from backend.ml import model_loader, feature_extraction
+from backend.neoguard_config import cfg
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +95,12 @@ def get_main_contributors(readings: dict) -> list[str]:
 def predict_sepsis(patient_id: str, window_minutes: float = 360) -> dict:
     """
     Run Sepsis physiological deterioration score prediction over a sliding window.
+
+    Sepsis uses a much longer trend window than apnea, so it CAN run on
+    sparse data (missing individual fields are imputed from CLINICAL_DEFAULTS
+    below) — but it must refuse entirely (success=False) if there is NO data
+    at all, or only stale data, instead of producing a fully-fabricated
+    "Low Risk" result from 100% imputed defaults.
     """
     bundle = model_loader.load_sepsis_model()
     if not bundle:
@@ -101,15 +108,34 @@ def predict_sepsis(patient_id: str, window_minutes: float = 360) -> dict:
             "success": False,
             "error": "Sepsis ML model not loaded."
         }
-        
+
     feature_cols = bundle["feature_cols"]
     model = bundle["model"]
     imputer = bundle.get("imputer")
     scaler = bundle.get("scaler")
-    
+
     # Query window data
     points = influx_client.query_sensor_window(patient_id, int(window_minutes))
-    
+    window_points = len(points)
+    data_status = feature_extraction.assess_window_data_status(
+        points, cfg.VITALS_FRESHNESS_WINDOW_SEC
+    )
+
+    if data_status == "missing":
+        return {
+            "success": False,
+            "error": "No fresh sensor data available for prediction.",
+            "data_status": "missing",
+            "window_points": 0,
+        }
+    if data_status == "stale":
+        return {
+            "success": False,
+            "error": "Sensor data is stale; prediction skipped.",
+            "data_status": "stale",
+            "window_points": window_points,
+        }
+
     # Preprocess & Extract features
     features = feature_extraction.extract_sepsis_features(points, feature_cols)
     
@@ -168,7 +194,9 @@ def predict_sepsis(patient_id: str, window_minutes: float = 360) -> dict:
             "clinical_recommendation": rec,
             "main_contributors": contributors,
             "feature_quality": features.get("feature_quality", {}),
-            "window_quality": features.get("window_quality", "optimal")
+            "window_quality": features.get("window_quality", "optimal"),
+            "data_status": data_status,
+            "window_points": window_points,
         }
     except Exception as e:
         logger.error(f"Inference error in Sepsis model: {e}")

@@ -121,6 +121,8 @@ export interface Baby {
       probability: number;
       status: string;
       timestamp?: string | null;
+      data_status?: string | null;
+      window_points?: number | null;
     } | null;
     sepsis?: {
       score: number;
@@ -129,6 +131,8 @@ export interface Baby {
       recommendation?: string;
       contributors?: string[];
       timestamp?: string | null;
+      data_status?: string | null;
+      window_points?: number | null;
     } | null;
   } | null;
   systemStatus?: SystemStatus;

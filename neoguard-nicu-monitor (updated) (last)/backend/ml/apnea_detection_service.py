@@ -27,7 +27,31 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
 
+from backend.threshold_profiles import ThresholdProfile
+
 logger = logging.getLogger(__name__)
+
+
+def _profile_kwargs(profile: Optional[ThresholdProfile]) -> Dict[str, float]:
+    """
+    Build the apply_apnea_detection_rules() threshold kwargs from a
+    ThresholdProfile. Returns {} (i.e. use apply_apnea_detection_rules'
+    clinical_neonatal-equivalent defaults) when profile is None, so direct/
+    test callers that don't pass a profile keep their existing behaviour.
+    """
+    if profile is None:
+        return {}
+    return {
+        "pause_warning_sec": profile.pause_warning_sec,
+        "pause_confirmed_sec": profile.pause_confirmed_sec,
+        "pause_critical_sec": profile.pause_critical_sec,
+        "hr_bradycardia": profile.hr_bradycardia,
+        "hr_moderate_bradycardia": profile.hr_moderate_bradycardia,
+        "hr_severe_bradycardia": profile.hr_severe_bradycardia,
+        "spo2_desaturation": profile.spo2_desaturation,
+        "spo2_high_desaturation": profile.spo2_high_desaturation,
+        "spo2_critical_desaturation": profile.spo2_critical_desaturation,
+    }
 
 
 # ------------------------------------------------------------------
@@ -44,13 +68,30 @@ def apply_apnea_detection_rules(
     max_rr: Optional[float] = None,
     mean_hr: Optional[float] = None,
     mean_spo2: Optional[float] = None,
+    *,
+    pause_warning_sec: float = 10.0,
+    pause_confirmed_sec: float = 20.0,
+    pause_critical_sec: float = 30.0,
+    hr_bradycardia: float = 100.0,
+    hr_moderate_bradycardia: float = 80.0,
+    hr_severe_bradycardia: float = 60.0,
+    spo2_desaturation: float = 88.0,
+    spo2_high_desaturation: float = 85.0,
+    spo2_critical_desaturation: float = 80.0,
 ) -> Dict[str, Any]:
     """
-    Apply the v3 rule-based clinical threshold detection logic.
+    Apply the v3 rule-based threshold detection logic.
 
     This function is the stateless core of the detection system.
     It takes aggregated feature values from a 1-minute window and
     returns a classification result with full clinical context.
+
+    The threshold keyword-only arguments default to the clinical_neonatal
+    profile values (backend/threshold_profiles.py) so existing callers that
+    don't pass a profile keep the exact same behaviour. Production call sites
+    (detect_apnea_live / detect_apnea_from_window) thread the ACTIVE profile's
+    thresholds through instead of relying on these defaults — see their
+    `profile` parameter.
 
     Args:
         max_pause_sec: Longest breathing pause in the window (seconds).
@@ -63,6 +104,12 @@ def apply_apnea_detection_rules(
         max_rr: Max respiratory rate. Contextual.
         mean_hr: Mean heart rate. Contextual.
         mean_spo2: Mean SpO₂. Contextual.
+        pause_warning_sec / pause_confirmed_sec / pause_critical_sec: Apnea
+            pause thresholds (seconds) — see ThresholdProfile.
+        hr_bradycardia / hr_moderate_bradycardia / hr_severe_bradycardia:
+            Heart rate thresholds (bpm) — see ThresholdProfile.
+        spo2_desaturation / spo2_high_desaturation / spo2_critical_desaturation:
+            SpO2 thresholds (%) — see ThresholdProfile.
 
     Returns:
         Detection result dictionary matching the documented output format.
@@ -77,20 +124,20 @@ def apply_apnea_detection_rules(
         effective_hr = brady_min_hr
 
     # --- Threshold flags ---
-    t_warning_pause = max_pause_sec >= 10
-    t_confirmed_apnea = max_pause_sec >= 20
-    t_critical_long_pause = max_pause_sec >= 30
+    t_warning_pause = max_pause_sec >= pause_warning_sec
+    t_confirmed_apnea = max_pause_sec >= pause_confirmed_sec
+    t_critical_long_pause = max_pause_sec >= pause_critical_sec
 
-    t_bradycardia = effective_hr is not None and effective_hr < 100
-    t_moderate_bradycardia = effective_hr is not None and effective_hr < 80
-    t_severe_bradycardia = effective_hr is not None and effective_hr < 60
+    t_bradycardia = effective_hr is not None and effective_hr < hr_bradycardia
+    t_moderate_bradycardia = effective_hr is not None and effective_hr < hr_moderate_bradycardia
+    t_severe_bradycardia = effective_hr is not None and effective_hr < hr_severe_bradycardia
 
-    t_desaturation = min_spo2 is not None and min_spo2 < 88
-    t_high_desaturation = min_spo2 is not None and min_spo2 < 85
-    t_critical_desaturation = min_spo2 is not None and min_spo2 < 80
+    t_desaturation = min_spo2 is not None and min_spo2 < spo2_desaturation
+    t_high_desaturation = min_spo2 is not None and min_spo2 < spo2_high_desaturation
+    t_critical_desaturation = min_spo2 is not None and min_spo2 < spo2_critical_desaturation
 
     t_short_pause_abh = (
-        10 <= max_pause_sec < 20
+        pause_warning_sec <= max_pause_sec < pause_confirmed_sec
         and (t_bradycardia or t_desaturation)
     )
 
@@ -110,15 +157,15 @@ def apply_apnea_detection_rules(
 
         if t_critical_long_pause:
             reasons.append(
-                f"Critical long pause: pause {max_pause_sec:.0f} sec (>=30 sec)"
+                f"Critical long pause: pause {max_pause_sec:.0f} sec (>={pause_critical_sec:.0f} sec)"
             )
         if t_severe_bradycardia:
             reasons.append(
-                f"Critical bradycardia: HR {effective_hr:.0f} bpm (<60 bpm)"
+                f"Critical bradycardia: HR {effective_hr:.0f} bpm (<{hr_severe_bradycardia:.0f} bpm)"
             )
         if t_critical_desaturation:
             reasons.append(
-                f"Critical desaturation: SpO₂ {min_spo2:.0f}% (<80%)"
+                f"Critical desaturation: SpO₂ {min_spo2:.0f}% (<{spo2_critical_desaturation:.0f}%)"
             )
 
     # Step 2: Apnea event
@@ -131,14 +178,14 @@ def apply_apnea_detection_rules(
 
         if t_confirmed_apnea:
             reasons.append(
-                f"Confirmed apnea: breathing pause {max_pause_sec:.0f} sec (>=20 sec)"
+                f"Confirmed apnea: breathing pause {max_pause_sec:.0f} sec (>={pause_confirmed_sec:.0f} sec)"
             )
         elif t_short_pause_abh:
             abh_triggers = []
             if t_bradycardia:
-                abh_triggers.append(f"HR {effective_hr:.0f} bpm (<100 bpm)")
+                abh_triggers.append(f"HR {effective_hr:.0f} bpm (<{hr_bradycardia:.0f} bpm)")
             if t_desaturation:
-                abh_triggers.append(f"SpO₂ {min_spo2:.0f}% (<88%)")
+                abh_triggers.append(f"SpO₂ {min_spo2:.0f}% (<{spo2_desaturation:.0f}%)")
             reasons.append(
                 f"Short pause ABH detected: pause {max_pause_sec:.0f} sec "
                 f"with {' and '.join(abh_triggers)}"
@@ -154,7 +201,7 @@ def apply_apnea_detection_rules(
         requires_recheck = True
         recheck_recommended_after_sec = 15
         reasons.append(
-            f"Warning pause detected: pause {max_pause_sec:.0f} sec (>=10 sec)"
+            f"Warning pause detected: pause {max_pause_sec:.0f} sec (>={pause_warning_sec:.0f} sec)"
         )
 
     # Step 4: Cardiorespiratory warning
@@ -169,10 +216,10 @@ def apply_apnea_detection_rules(
 
         if t_bradycardia:
             warning_type.append("bradycardia")
-            reasons.append(f"Bradycardia warning: HR {effective_hr:.0f} bpm (<100 bpm)")
+            reasons.append(f"Bradycardia warning: HR {effective_hr:.0f} bpm (<{hr_bradycardia:.0f} bpm)")
         if t_desaturation:
             warning_type.append("desaturation")
-            reasons.append(f"Desaturation warning: SpO₂ {min_spo2:.0f}% (<88%)")
+            reasons.append(f"Desaturation warning: SpO₂ {min_spo2:.0f}% (<{spo2_desaturation:.0f}%)")
 
     # Step 5: No apnea
     else:
@@ -253,6 +300,7 @@ def detect_apnea_live(
     mean_rr: Optional[float] = None,
     min_rr: Optional[float] = None,
     max_rr: Optional[float] = None,
+    profile: Optional[ThresholdProfile] = None,
 ) -> Dict[str, Any]:
     """
     Perform live apnea detection using the current sensor readings.
@@ -269,6 +317,10 @@ def detect_apnea_live(
         heart_rate: Current HR from PPG (optional).
         spo2: Current SpO₂ from PPG (optional).
         mean_rr, min_rr, max_rr: Respiratory rate statistics (contextual).
+        profile: Active ThresholdProfile (backend.threshold_profiles). If
+            None, falls back to apply_apnea_detection_rules' built-in
+            clinical_neonatal-equivalent defaults (legacy/test behaviour).
+            Production call sites should pass cfg.active_profile.
 
     Returns:
         Detection result dictionary with classification and clinical context.
@@ -302,12 +354,14 @@ def detect_apnea_live(
         max_rr=mx_rr,
         mean_hr=hr,
         mean_spo2=sp,
+        **_profile_kwargs(profile),
     )
 
     result["detection_method"] = "rule_based_live"
     result["timestamp"] = datetime.now(timezone.utc).isoformat()
     result["live_pause_sec"] = t_pause
     result["window_max_pause_sec"] = m_pause
+    result["threshold_profile"] = profile.name if profile is not None else "clinical_neonatal"
     result["data_quality"] = {
         "has_heart_rate": hr is not None,
         "has_spo2": sp is not None,
@@ -324,6 +378,7 @@ def detect_apnea_live(
 def detect_apnea_from_window(
     patient_id: str,
     window_minutes: float = 1.0,
+    profile: Optional[ThresholdProfile] = None,
 ) -> Dict[str, Any]:
     """
     Run apnea detection on historical InfluxDB data for a patient.
@@ -339,6 +394,9 @@ def detect_apnea_from_window(
     Args:
         patient_id: The patient identifier.
         window_minutes: Detection window duration in minutes (default 1.0).
+        profile: Active ThresholdProfile. If None, falls back to
+            apply_apnea_detection_rules' built-in clinical_neonatal-
+            equivalent defaults (legacy/test behaviour).
 
     Returns:
         Detection result dictionary.
@@ -391,6 +449,7 @@ def detect_apnea_from_window(
             max_rr=resp_features.get("max_rr") if camera_data_available else vital_features.get("max_rr"),
             mean_hr=vital_features.get("mean_hr"),
             mean_spo2=vital_features.get("mean_spo2"),
+            **_profile_kwargs(profile),
         )
 
         result["success"] = True
@@ -399,6 +458,7 @@ def detect_apnea_from_window(
         result["timestamp"] = datetime.now(timezone.utc).isoformat()
         result["detection_window_minutes"] = window_minutes
         result["camera_data_available"] = camera_data_available
+        result["threshold_profile"] = profile.name if profile is not None else "clinical_neonatal"
 
         if not camera_data_available:
             result["warnings"] = result.get("warnings", []) + [

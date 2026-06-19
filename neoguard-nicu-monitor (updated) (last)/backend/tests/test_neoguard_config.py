@@ -69,7 +69,15 @@ class TestNeoGuardConfigDefaults:
         assert cfg.HEATER_OFF_ABOVE_C < cfg.HIGH_TEMP_WARNING_C
         assert cfg.HIGH_TEMP_WARNING_C < cfg.CRITICAL_HIGH_TEMP_C
 
-    def test_thermal_default_values(self):
+    def test_thermal_default_values(self, monkeypatch):
+        """
+        Thermal defaults are neonatal-incubator values under the
+        clinical_neonatal profile. THRESHOLD_PROFILE defaults to
+        bench_23yo_servo (see test_threshold_profiles.py), which uses room-
+        temperature bench values instead — set the profile explicitly here
+        since this test is about the clinical incubator scenario.
+        """
+        monkeypatch.setenv("THRESHOLD_PROFILE", "clinical_neonatal")
         from backend.neoguard_config import NeoGuardConfig
         cfg = NeoGuardConfig()
         assert cfg.TARGET_AIR_TEMP_C == 36.5
@@ -80,7 +88,9 @@ class TestNeoGuardConfigDefaults:
         assert cfg.LOW_TEMP_WARNING_C == 35.5
         assert cfg.FAN_POST_HEATER_RUN_SEC == 30
 
-    def test_humidity_defaults(self):
+    def test_humidity_defaults(self, monkeypatch):
+        """See test_thermal_default_values — clinical_neonatal profile values."""
+        monkeypatch.setenv("THRESHOLD_PROFILE", "clinical_neonatal")
         from backend.neoguard_config import NeoGuardConfig
         cfg = NeoGuardConfig()
         assert cfg.HUMIDITY_LOW_THRESHOLD == 40.0

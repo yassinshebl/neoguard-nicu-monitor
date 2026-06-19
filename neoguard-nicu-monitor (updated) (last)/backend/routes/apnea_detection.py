@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from typing import Optional
 from backend.ml.apnea_detection_service import detect_apnea_live, detect_apnea_from_window
+from backend.neoguard_config import cfg
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +127,7 @@ async def live_apnea_detection(patient_id: str, body: LiveDetectionRequest):
             mean_rr=body.mean_rr,
             min_rr=body.min_rr,
             max_rr=body.max_rr,
+            profile=cfg.active_profile,
         )
         result["patient_id"] = patient_id
 
@@ -168,6 +170,7 @@ async def window_apnea_detection(
         result = detect_apnea_from_window(
             patient_id=patient_id,
             window_minutes=window_minutes,
+            profile=cfg.active_profile,
         )
         return result
 

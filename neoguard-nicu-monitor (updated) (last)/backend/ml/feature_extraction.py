@@ -6,8 +6,41 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 import numpy as np
 import logging
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
+
+
+def assess_window_data_status(window_points: list[dict], freshness_window_sec: float) -> str:
+    """
+    Classify a query_sensor_window() result as "missing" / "stale" / "present"
+    based on point count and the most recent point's timestamp age.
+
+    Used by apnea_service/sepsis_service to refuse to run a prediction on
+    no data or stale data instead of silently imputing fake "normal" values.
+    """
+    if not window_points:
+        return "missing"
+
+    latest_ts = None
+    for p in window_points:
+        ts = p.get("timestamp")
+        if not ts:
+            continue
+        try:
+            t = datetime.fromisoformat(ts)
+        except (ValueError, TypeError):
+            continue
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=timezone.utc)
+        if latest_ts is None or t > latest_ts:
+            latest_ts = t
+
+    if latest_ts is None:
+        return "missing"
+
+    age_sec = (datetime.now(timezone.utc) - latest_ts).total_seconds()
+    return "stale" if age_sec > freshness_window_sec else "present"
 
 def validate_features(features: dict, required_features: list[str]) -> dict:
     """

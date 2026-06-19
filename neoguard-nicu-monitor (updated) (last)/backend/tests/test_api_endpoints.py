@@ -9,6 +9,7 @@ from backend.main import app
 from backend.control.system_state import sim_state, prevention_manager
 from backend.db import influx_client
 from backend.routes import predictions
+from backend.neoguard_config import cfg
 
 client = TestClient(app)
 
@@ -96,11 +97,19 @@ def test_get_events(mock_query_events):
 @patch("backend.routes.system_status.get_latest_predictions")
 @patch("backend.routes.system_status.influx_client.query_latest_system_status")
 def test_system_status_endpoint(
-    mock_sys_status, mock_preds, mock_sensor_window, mock_inc, mock_sensor
+    mock_sys_status, mock_preds, mock_sensor_window, mock_inc, mock_sensor, monkeypatch
 ):
     """Verify that system status maps current parameters and overrides properly."""
     # Reset sim overrides
     client.post("/api/simulation/reset")
+
+    # This test exercises neonatal-incubator temperature/humidity values
+    # (36.5°C / 55%) — the cfg singleton defaults to the bench_23yo_servo
+    # threshold profile (room-temperature bench testing), so override the
+    # thermal thresholds to clinical_neonatal-equivalent values for this test.
+    monkeypatch.setattr(cfg, "HIGH_TEMP_WARNING_C", 37.5)
+    monkeypatch.setattr(cfg, "CRITICAL_HIGH_TEMP_C", 38.0)
+    monkeypatch.setattr(cfg, "LOW_TEMP_WARNING_C", 35.5)
 
     mock_sys_status.return_value = {
         "ppg_status": "online",

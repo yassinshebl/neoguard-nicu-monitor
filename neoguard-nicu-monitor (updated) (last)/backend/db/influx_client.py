@@ -8,8 +8,42 @@ import logging
 from datetime import datetime, timezone
 from influxdb_client import InfluxDBClient
 from backend import config
+from backend.neoguard_config import cfg
 
 logger = logging.getLogger(__name__)
+
+
+def _apply_freshness(result: dict) -> None:
+    """
+    Mutate `result` in place: classify result["timestamp"] as
+    present/stale/missing using cfg.VITALS_FRESHNESS_WINDOW_SEC, and null out
+    the core vitals fields (heart_rate/spo2/respiration_rate/skin_temp) if
+    stale. The timestamp itself is always kept (useful for debugging).
+    """
+    timestamp = result.get("timestamp")
+    if not timestamp:
+        result["data_status"] = "missing"
+        return
+
+    try:
+        t_val = datetime.fromisoformat(timestamp)
+        if t_val.tzinfo is None:
+            t_val = t_val.replace(tzinfo=timezone.utc)
+        age_sec = (datetime.now(timezone.utc) - t_val).total_seconds()
+    except (ValueError, TypeError):
+        # Unparseable timestamp — treat conservatively as stale rather than
+        # silently trusting it.
+        result["data_status"] = "stale"
+        for key in ("heart_rate", "spo2", "respiration_rate", "skin_temp"):
+            result[key] = None
+        return
+
+    if age_sec > cfg.VITALS_FRESHNESS_WINDOW_SEC:
+        result["data_status"] = "stale"
+        for key in ("heart_rate", "spo2", "respiration_rate", "skin_temp"):
+            result[key] = None
+    else:
+        result["data_status"] = "present"
 
 def get_influx_client():
     """Create and return an InfluxDBClient instance."""
@@ -141,6 +175,11 @@ def query_latest_sensor_values(patient_id: str) -> dict:
                 result["timestamp"] = cam["timestamp"]
     except Exception as e:
         logger.warning(f"Could not enrich vitals with camera respiration: {e}")
+
+    # Freshness check — never treat stale readings as live. Sets
+    # result["data_status"] to "present" / "stale" / "missing" and nulls out
+    # heart_rate/spo2/respiration_rate/skin_temp if stale (timestamp is kept).
+    _apply_freshness(result)
 
     return result
 

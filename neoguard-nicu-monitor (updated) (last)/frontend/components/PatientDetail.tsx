@@ -157,8 +157,9 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Apnea Risk</span>
                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                  baby.ml?.apnea?.status === 'High Risk' ? 'bg-rose-100 text-rose-700' :
-                  baby.ml?.apnea?.status === 'Medium Risk' ? 'bg-amber-100 text-amber-700' :
+                  !baby.ml?.apnea ? 'bg-slate-200 text-slate-500' :
+                  baby.ml.apnea.status === 'High Risk' ? 'bg-rose-100 text-rose-700' :
+                  baby.ml.apnea.status === 'Medium Risk' ? 'bg-amber-100 text-amber-700' :
                   'bg-emerald-100 text-emerald-700'
                 }`}>
                   {baby.ml?.apnea?.status || 'No Data'}
@@ -166,12 +167,18 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
               </div>
               <div className="flex items-baseline justify-between">
                 <span className="text-sm font-bold text-slate-700 capitalize">
-                  {baby.ml?.apnea ? (baby.ml.apnea.prediction === 'pre_apnea' ? 'Pre-Apnea' : 'Inter-Apnea Stable') : 'Not Scored'}
+                  {baby.ml?.apnea ? (baby.ml.apnea.prediction === 'pre_apnea' ? 'Pre-Apnea' : 'Inter-Apnea Stable') : 'Waiting for fresh data'}
                 </span>
                 <span className="text-xs font-mono font-bold text-slate-500">
                   {baby.ml?.apnea ? `${(baby.ml.apnea.probability * 100).toFixed(0)}%` : '--'}
                 </span>
               </div>
+              {baby.ml?.apnea?.data_status && baby.ml.apnea.data_status !== 'present' && (
+                <p className="text-[9px] text-amber-600 font-semibold">
+                  Data status: {baby.ml.apnea.data_status}
+                  {baby.ml.apnea.window_points != null ? ` (${baby.ml.apnea.window_points} pts)` : ''}
+                </p>
+              )}
             </div>
 
             {/* Sepsis Deterioration Score Card */}
@@ -179,14 +186,26 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Sepsis Deterioration</span>
                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                  baby.ml?.sepsis?.risk_level === 'Critical' || baby.ml?.sepsis?.risk_level === 'High' ? 'bg-rose-100 text-rose-700' :
-                  baby.ml?.sepsis?.risk_level === 'Moderate' ? 'bg-amber-100 text-amber-700' :
+                  !baby.ml?.sepsis ? 'bg-slate-200 text-slate-500' :
+                  baby.ml.sepsis.risk_level === 'Critical' || baby.ml.sepsis.risk_level === 'High' ? 'bg-rose-100 text-rose-700' :
+                  baby.ml.sepsis.risk_level === 'Moderate' ? 'bg-amber-100 text-amber-700' :
                   'bg-emerald-100 text-emerald-700'
                 }`}>
                   {baby.ml?.sepsis?.risk_level ? `${baby.ml.sepsis.risk_level} Risk` : 'No Data'}
                 </span>
               </div>
-              
+
+              {!baby.ml?.sepsis && (
+                <p className="text-xs font-bold text-slate-500">Waiting for fresh data</p>
+              )}
+
+              {baby.ml?.sepsis?.data_status && baby.ml.sepsis.data_status !== 'present' && (
+                <p className="text-[9px] text-amber-600 font-semibold">
+                  Data status: {baby.ml.sepsis.data_status}
+                  {baby.ml.sepsis.window_points != null ? ` (${baby.ml.sepsis.window_points} pts)` : ''}
+                </p>
+              )}
+
               <div className="space-y-1">
                 <div className="flex justify-between text-xs font-bold text-slate-600">
                   <span>Deterioration Score</span>

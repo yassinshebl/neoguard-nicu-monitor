@@ -84,6 +84,8 @@ def get_system_status():
     sepsis_status = system_state.sepsis_advisory.get_advisory(sepsis_pct, sepsis_contributors)
     hw_status = influx_client.query_latest_system_status()
 
+    profile = cfg.active_profile
+
     return {
         "prevention": prev_status,
         "detection": get_latest_detection(),
@@ -102,5 +104,36 @@ def get_system_status():
             "deployment_role": config.DEPLOYMENT_ROLE,
             "control_loop_active": config.ENABLE_CONTROL_LOOP and config.DEPLOYMENT_ROLE == "raspberry_pi",
             "hardware_initialized": system_state.is_hardware_initialized(),
+        },
+        "threshold_profile": cfg.THRESHOLD_PROFILE,
+        "scenario_testing_enabled": cfg.ENABLE_SCENARIO_TESTING,
+        "active_thresholds": {
+            "clinical_grade": profile.clinical_grade,
+            "description": profile.description,
+            "heart_rate": {
+                "bradycardia": profile.hr_bradycardia,
+                "moderate_bradycardia": profile.hr_moderate_bradycardia,
+                "severe_bradycardia": profile.hr_severe_bradycardia,
+            },
+            "spo2": {
+                "desaturation": profile.spo2_desaturation,
+                "high_desaturation": profile.spo2_high_desaturation,
+                "critical_desaturation": profile.spo2_critical_desaturation,
+            },
+            "apnea_pause_sec": {
+                "warning": profile.pause_warning_sec,
+                "confirmed": profile.pause_confirmed_sec,
+                "critical": profile.pause_critical_sec,
+            },
+            "thermal_humidity_mode": {
+                "target_air_temp_c": cfg.TARGET_AIR_TEMP_C,
+                "heater_on_below_c": cfg.HEATER_ON_BELOW_C,
+                "heater_off_above_c": cfg.HEATER_OFF_ABOVE_C,
+                "high_temp_warning_c": cfg.HIGH_TEMP_WARNING_C,
+                "critical_high_temp_c": cfg.CRITICAL_HIGH_TEMP_C,
+                "low_temp_warning_c": cfg.LOW_TEMP_WARNING_C,
+                "humidity_low_threshold": cfg.HUMIDITY_LOW_THRESHOLD,
+                "humidity_high_threshold": cfg.HUMIDITY_HIGH_THRESHOLD,
+            },
         },
     }

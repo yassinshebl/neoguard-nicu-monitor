@@ -70,11 +70,15 @@ def get_patients():
             })
 
         if not history:
+            # No points in the last 10-minute window — do NOT copy the
+            # latest/last-known reading in here. That would make the chart
+            # and vitals look like there's current live data when there
+            # isn't. Show explicit "no current data" instead.
             history = [{
                 "time": "Now",
-                "heartRate": heart_rate,
-                "spO2": spo2,
-                "temp": skin_temp
+                "heartRate": None,
+                "spO2": None,
+                "temp": None
             }]
 
         # 4. Fetch latest ML predictions (if available)
@@ -83,6 +87,8 @@ def get_patients():
             "sepsis": None
         }
 
+        # NOTE: ml_data stays None for apnea/sepsis unless the backend actually
+        # stored a successful prediction — never default to a fake "Low Risk".
         preds = predictions.get_latest_predictions(patient_id)
         if preds:
             if preds.get("apnea") and preds["apnea"].get("success"):
@@ -90,14 +96,18 @@ def get_patients():
                     "prediction": preds["apnea"]["prediction"],
                     "probability": preds["apnea"]["probability"],
                     "status": preds["apnea"]["status"],
-                    "timestamp": preds["apnea"].get("timestamp")
+                    "timestamp": preds["apnea"].get("timestamp"),
+                    "data_status": preds["apnea"].get("data_status"),
+                    "window_points": preds["apnea"].get("window_points"),
                 }
             if preds.get("sepsis") and preds["sepsis"].get("success"):
                 ml_data["sepsis"] = {
                     "score": preds["sepsis"]["physiological_deterioration_score"],
                     "percentage": preds["sepsis"]["physiological_deterioration_percentage"],
                     "risk_level": preds["sepsis"]["risk_level"],
-                    "timestamp": preds["sepsis"].get("timestamp")
+                    "timestamp": preds["sepsis"].get("timestamp"),
+                    "data_status": preds["sepsis"].get("data_status"),
+                    "window_points": preds["sepsis"].get("window_points"),
                 }
 
         status = build_status(heart_rate, spo2, skin_temp, resp_rate)

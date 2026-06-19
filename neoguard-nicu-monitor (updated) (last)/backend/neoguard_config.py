@@ -22,6 +22,7 @@ Usage:
 
 import os
 from dataclasses import dataclass, field
+from backend.threshold_profiles import resolve_profile_name, get_profile
 
 
 def _env_bool(key: str, default: bool) -> bool:
@@ -85,6 +86,29 @@ class NeoGuardConfig:
     # Defaults to False for safety — the server never runs the loop.
     ENABLE_CONTROL_LOOP: bool = field(
         default_factory=lambda: _env_bool("ENABLE_CONTROL_LOOP", False)
+    )
+
+    # ------------------------------------------------------------------
+    # Threshold Profile (see backend/threshold_profiles.py)
+    # ------------------------------------------------------------------
+    # "bench_23yo_servo"  → DEFAULT. Lab bench testing: 23-year-old adult PPG
+    #                       + servo-actuated breathing simulator. NOT for
+    #                       clinical diagnosis.
+    # "clinical_neonatal" → Real/final neonatal graduation-project profile.
+    #                       NOT clinically validated; for use only under
+    #                       qualified medical supervision.
+    # Missing -> defaults to bench_23yo_servo silently. Invalid value ->
+    # falls back to bench_23yo_servo AND logs a warning (see
+    # threshold_profiles.resolve_profile_name).
+    THRESHOLD_PROFILE: str = field(
+        default_factory=lambda: resolve_profile_name(os.getenv("THRESHOLD_PROFILE"))
+    )
+    # True  -> bench/lab adult+servo test mode (matches bench_23yo_servo).
+    # False -> real neonatal mode (matches clinical_neonatal).
+    # This is a separate switch from THRESHOLD_PROFILE so callers can check
+    # "are we in scenario-testing mode" without string-comparing profile names.
+    ENABLE_SCENARIO_TESTING: bool = field(
+        default_factory=lambda: _env_bool("ENABLE_SCENARIO_TESTING", True)
     )
 
     # ------------------------------------------------------------------
@@ -360,12 +384,58 @@ class NeoGuardConfig:
     )
 
     # ------------------------------------------------------------------
+    # Data Freshness / Debug Endpoints
+    # ------------------------------------------------------------------
+    # Latest vitals older than this are considered stale and are NOT treated
+    # as live data (query_latest_sensor_values returns data_status="stale"
+    # and nulls out heart_rate/spo2/respiration_rate/skin_temp).
+    VITALS_FRESHNESS_WINDOW_SEC: int = field(
+        default_factory=lambda: _env_int("VITALS_FRESHNESS_WINDOW_SEC", 600)
+    )
+    # Master switch for dev-only diagnostic endpoints (e.g. predictions/debug).
+    # The debug endpoint is enabled when EITHER this OR ENABLE_SCENARIO_TESTING
+    # is true (so bench/lab testing gets diagnostics for free, default False
+    # here to avoid redundant duplicate switches).
+    ENABLE_DEBUG_ENDPOINTS: bool = field(
+        default_factory=lambda: _env_bool("ENABLE_DEBUG_ENDPOINTS", False)
+    )
+
+    def __post_init__(self) -> None:
+        """
+        Apply the active threshold profile to thermal/humidity fields that
+        were NOT explicitly overridden via environment variable. Explicit
+        env vars always win over the profile — this only fills in fields
+        the user didn't set, so there is one central place (ThresholdProfile)
+        defining "what counts as abnormal" per profile instead of duplicating
+        numbers across files.
+        """
+        profile = get_profile(self.THRESHOLD_PROFILE)
+        profile_overrides = {
+            "TARGET_AIR_TEMP_C": profile.target_air_temp_c,
+            "HEATER_ON_BELOW_C": profile.heater_on_below_c,
+            "HEATER_OFF_ABOVE_C": profile.heater_off_above_c,
+            "HIGH_TEMP_WARNING_C": profile.high_temp_warning_c,
+            "CRITICAL_HIGH_TEMP_C": profile.critical_high_temp_c,
+            "LOW_TEMP_WARNING_C": profile.low_temp_warning_c,
+            "HUMIDITY_LOW_THRESHOLD": profile.humidity_low_threshold,
+            "HUMIDITY_HIGH_THRESHOLD": profile.humidity_high_threshold,
+        }
+        for env_name, profile_value in profile_overrides.items():
+            if os.getenv(env_name) is None:
+                setattr(self, env_name, profile_value)
+
+    # ------------------------------------------------------------------
     # Convenience properties
     # ------------------------------------------------------------------
     @property
     def vibration_cycle_sec(self) -> int:
         """Total seconds for one ON+OFF vibration cycle."""
         return self.VIBRATION_ON_SEC + self.VIBRATION_OFF_SEC
+
+    @property
+    def active_profile(self):
+        """Return the resolved ThresholdProfile for the current THRESHOLD_PROFILE."""
+        return get_profile(self.THRESHOLD_PROFILE)
 
     def validate(self) -> list[str]:
         """
@@ -430,6 +500,9 @@ class NeoGuardConfig:
                 f"TERMINATION_AMPLITUDE ({self.TERMINATION_AMPLITUDE}) must be > 0 "
                 f"and <= 0.20 (hard safety cap)."
             )
+
+        if self.VITALS_FRESHNESS_WINDOW_SEC <= 0:
+            warnings.append("VITALS_FRESHNESS_WINDOW_SEC must be > 0.")
 
         return warnings
 

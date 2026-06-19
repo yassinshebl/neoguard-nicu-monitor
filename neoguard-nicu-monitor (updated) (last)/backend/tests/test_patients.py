@@ -103,3 +103,98 @@ def test_get_alerts_compatibility():
     response = client.get("/api/alerts")
     assert response.status_code == 200
     assert response.json() == []
+
+
+def test_empty_window_does_not_copy_stale_reading_into_history(monkeypatch):
+    """
+    Part 1: when query_sensor_window() returns no points in the last 10
+    minutes, history must show explicit null vitals, NOT the last-known
+    (possibly stale/old) reading — otherwise the chart looks like there is
+    current live data when there isn't.
+    """
+    def mock_latest_sensor_values(patient_id):
+        # A "latest" reading still exists somewhere (e.g. from hours ago),
+        # but the 10-minute window query below returns nothing for it.
+        return {
+            "patient_id": patient_id,
+            "timestamp": "2026-05-24T07:00:00Z",
+            "heart_rate": 142.0,
+            "spo2": 97.0,
+            "respiration_rate": 45.0,
+            "skin_temp": 36.8,
+            "data_status": "stale",
+        }
+
+    def mock_latest_incubator_values(patient_id):
+        return {"air_temp": 34.0, "humidity": 60.0}
+
+    def mock_sensor_window(patient_id, minutes):
+        return []  # No points in the last 10 minutes
+
+    def mock_latest_predictions(patient_id):
+        return {"patient_id": patient_id, "apnea": None, "sepsis": None}
+
+    def mock_latest_system_status():
+        return {
+            "ppg_status": "offline",
+            "temperature_sensor_status": "offline",
+            "database_status": "connected",
+            "hardware_mode": "real_hardware",
+            "timestamp": "2026-05-24T07:00:00Z",
+        }
+
+    monkeypatch.setattr(influx_client, "query_latest_sensor_values", mock_latest_sensor_values)
+    monkeypatch.setattr(influx_client, "query_latest_incubator_values", mock_latest_incubator_values)
+    monkeypatch.setattr(influx_client, "query_sensor_window", mock_sensor_window)
+    monkeypatch.setattr(predictions, "get_latest_predictions", mock_latest_predictions)
+    monkeypatch.setattr(influx_client, "query_latest_system_status", mock_latest_system_status)
+
+    response = client.get("/api/patients")
+    assert response.status_code == 200
+
+    patient = response.json()[0]
+    assert len(patient["history"]) == 1
+    assert patient["history"][0] == {"time": "Now", "heartRate": None, "spO2": None, "temp": None}
+
+
+def test_ml_fields_null_when_no_successful_prediction(monkeypatch):
+    """Part 6: baby.ml.apnea/sepsis must be null (not fake Low Risk) when no
+    successful prediction has been stored."""
+    def mock_latest_sensor_values(patient_id):
+        return {
+            "patient_id": patient_id, "timestamp": None,
+            "heart_rate": None, "spo2": None, "respiration_rate": None, "skin_temp": None,
+        }
+
+    def mock_latest_incubator_values(patient_id):
+        return {"air_temp": None, "humidity": None}
+
+    def mock_sensor_window(patient_id, minutes):
+        return []
+
+    def mock_latest_predictions(patient_id):
+        # Both failed/skipped — never stored as successful.
+        return {
+            "patient_id": patient_id,
+            "apnea": {"success": False, "error": "No fresh sensor data available for prediction.", "data_status": "missing"},
+            "sepsis": {"success": False, "error": "Sensor data is stale; prediction skipped.", "data_status": "stale"},
+        }
+
+    def mock_latest_system_status():
+        return {
+            "ppg_status": "offline", "temperature_sensor_status": "offline",
+            "database_status": "connected", "hardware_mode": "real_hardware", "timestamp": None,
+        }
+
+    monkeypatch.setattr(influx_client, "query_latest_sensor_values", mock_latest_sensor_values)
+    monkeypatch.setattr(influx_client, "query_latest_incubator_values", mock_latest_incubator_values)
+    monkeypatch.setattr(influx_client, "query_sensor_window", mock_sensor_window)
+    monkeypatch.setattr(predictions, "get_latest_predictions", mock_latest_predictions)
+    monkeypatch.setattr(influx_client, "query_latest_system_status", mock_latest_system_status)
+
+    response = client.get("/api/patients")
+    assert response.status_code == 200
+
+    patient = response.json()[0]
+    assert patient["ml"]["apnea"] is None
+    assert patient["ml"]["sepsis"] is None
