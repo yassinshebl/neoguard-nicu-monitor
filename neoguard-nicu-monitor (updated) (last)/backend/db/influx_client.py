@@ -159,10 +159,24 @@ def query_latest_sensor_values(patient_id: str) -> dict:
 
     client.close()
 
-    # Enrich with latest camera respiration data
+    # Enrich with latest camera respiration data. The camera has its own
+    # timestamp, independent from the PPG/SHT31 vitals timestamp above — if
+    # the PPG is fresh but the camera has stopped, the camera fields must
+    # still be nulled instead of showing an old respiration reading as live.
     try:
         cam = query_latest_camera_respiration(patient_id)
-        if cam:
+        cam_is_fresh = False
+        if cam and cam.get("timestamp"):
+            try:
+                cam_t = datetime.fromisoformat(cam["timestamp"])
+                if cam_t.tzinfo is None:
+                    cam_t = cam_t.replace(tzinfo=timezone.utc)
+                cam_age_sec = (datetime.now(timezone.utc) - cam_t).total_seconds()
+                cam_is_fresh = cam_age_sec <= cfg.VITALS_FRESHNESS_WINDOW_SEC
+            except (ValueError, TypeError):
+                cam_is_fresh = False
+
+        if cam and cam_is_fresh:
             # respiration_rate from camera (mean_rr is the canonical camera field)
             result["respiration_rate"] = cam.get("respiration_rate") or cam.get("mean_rr")
             result["mean_rr"] = cam.get("mean_rr")
@@ -173,6 +187,15 @@ def query_latest_sensor_values(patient_id: str) -> dict:
             # Use camera timestamp if no vitals timestamp exists
             if result["timestamp"] is None and cam.get("timestamp"):
                 result["timestamp"] = cam["timestamp"]
+        else:
+            # No camera data, or it's stale — do not surface old/missing
+            # respiration values as current live readings.
+            result["respiration_rate"] = None
+            result["mean_rr"] = None
+            result["time_since_last_breath_sec"] = None
+            result["max_pause_sec"] = None
+            result["breathing_detected"] = None
+            result["signal_quality"] = None
     except Exception as e:
         logger.warning(f"Could not enrich vitals with camera respiration: {e}")
 

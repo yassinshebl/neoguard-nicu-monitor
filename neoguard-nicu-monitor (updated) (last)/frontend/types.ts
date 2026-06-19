@@ -2,7 +2,8 @@
 export enum AlertStatus {
   STABLE = 'STABLE',
   WARNING = 'WARNING',
-  EMERGENCY = 'EMERGENCY'
+  EMERGENCY = 'EMERGENCY',
+  NO_DATA = 'NO_DATA'
 }
 
 export enum UserRole {
@@ -74,6 +75,14 @@ export interface ApneaDetectionStatus {
   };
   live_pause_sec?: number | null;
   window_max_pause_sec?: number | null;
+  data_quality?: {
+    has_heart_rate?: boolean;
+    has_spo2?: boolean;
+    has_respiration_rate?: boolean;
+    respiration_data_missing?: boolean;
+    pause_source?: string;
+    [key: string]: any;
+  };
 }
 
 export interface ActuatorState {

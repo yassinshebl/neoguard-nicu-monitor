@@ -301,6 +301,7 @@ def detect_apnea_live(
     min_rr: Optional[float] = None,
     max_rr: Optional[float] = None,
     profile: Optional[ThresholdProfile] = None,
+    respiration_data_missing: bool = False,
 ) -> Dict[str, Any]:
     """
     Perform live apnea detection using the current sensor readings.
@@ -321,6 +322,12 @@ def detect_apnea_live(
             None, falls back to apply_apnea_detection_rules' built-in
             clinical_neonatal-equivalent defaults (legacy/test behaviour).
             Production call sites should pass cfg.active_profile.
+        respiration_data_missing: True when the camera/respiration source has
+            no current data for this cycle (caller fell back to a 0.0 pause
+            because there was nothing to measure, not because breathing was
+            confirmed normal). Surfaced via data_quality so callers/UI can
+            show "respiration data missing" instead of implying normal
+            breathing — it does NOT change the rule classification itself.
 
     Returns:
         Detection result dictionary with classification and clinical context.
@@ -366,7 +373,12 @@ def detect_apnea_live(
         "has_heart_rate": hr is not None,
         "has_spo2": sp is not None,
         "has_respiration_rate": m_rr is not None,
-        "pause_source": "live" if (t_pause is not None and t_pause > 0) else "window",
+        "pause_source": (
+            "missing" if respiration_data_missing
+            else "live" if (t_pause is not None and t_pause > 0)
+            else "window"
+        ),
+        "respiration_data_missing": respiration_data_missing,
     }
 
     return result

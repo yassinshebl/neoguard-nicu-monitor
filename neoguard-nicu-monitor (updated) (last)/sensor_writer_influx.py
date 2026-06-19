@@ -308,6 +308,18 @@ class SensorReader:
                                 self._was_rising = False
 
                         self._last_ir = ir
+                    else:
+                        # No finger/contact on the sensor (low IR/RED). Clear all
+                        # buffered signal state immediately so a stale beat
+                        # history can't keep producing an HR/SpO2 value after
+                        # contact is lost — without this, the buffers (maxlen
+                        # deques) simply stop receiving new samples and freeze,
+                        # making old readings look live indefinitely.
+                        self._ir_buffer.clear()
+                        self._red_buffer.clear()
+                        self._beat_times.clear()
+                        self._was_rising = False
+                        self._last_ir = 0
 
                 # Calculate and update latest values once per second.
                 if now - last_calc_time >= 1.0:
@@ -321,18 +333,24 @@ class SensorReader:
                         if sht_err:
                             logger.debug("SHT31 read warning: %s", sht_err)
 
-                    # Read MAX30102 internal die temperature as baby skin temperature proxy
+                    # Read MAX30102 internal die temperature as baby skin temperature proxy.
+                    # No fabricated fallback: if the read fails or is invalid,
+                    # skin_temp stays None rather than inventing a "realistic"
+                    # value (real hardware mode must never show a fake reading).
                     skin_temp = None
                     if self._max_ok and self._max_sensor is not None:
                         try:
                             skin_temp = self._max_sensor.readTemperature()
                         except Exception as e:
                             logger.debug("MAX30102 temperature read failed: %s", e)
+                            skin_temp = None
+                        if skin_temp is not None and skin_temp <= 0:
+                            skin_temp = None
 
-                    # Fallback to realistic baby temperature if MAX30102 is offline/invalid
-                    if skin_temp is None or skin_temp <= 0:
-                        import random
-                        skin_temp = 36.8 + random.uniform(-0.15, 0.15)
+                    # SHT31 status reflects whether THIS cycle's read actually
+                    # succeeded, not just whether the sensor was detected at
+                    # startup — a disconnect/CRC failure must show as offline.
+                    sht_ok_now = self._sht_ok and temp_c is not None and humidity is not None
 
                     with self._lock:
                         self._latest.update({
@@ -340,12 +358,12 @@ class SensorReader:
                             "heart_rate": round(hr, 1) if hr is not None else None,
                             "spo2": round(spo2, 1) if spo2 is not None else None,
                             "temperature_c": round(temp_c, 2) if temp_c is not None else None,
-                            "skin_temp_c": round(skin_temp, 2),
+                            "skin_temp_c": round(skin_temp, 2) if skin_temp is not None else None,
                             "humidity_pct": round(humidity, 2) if humidity is not None else None,
                             "ir_raw": ir,
                             "red_raw": red,
                             "max30102_ok": self._max_ok,
-                            "sht31_ok": self._sht_ok,
+                            "sht31_ok": sht_ok_now,
                             "sensor_ok": self._max_ok or self._sht_ok,
                         })
 
@@ -442,6 +460,9 @@ class InfluxWriter:
             .time(now)
         )
 
+        # Raw IR/RED alone must NOT create a "valid" physiological_vitals row
+        # — they're debug/diagnostic fields, not a real reading. Only attach
+        # them once at least one real vital (HR/SpO2/skin temp) is present.
         has_vitals_field = False
         if hr is not None:
             vitals = vitals.field("heart_rate", float(int(round(float(hr)))))
@@ -452,14 +473,12 @@ class InfluxWriter:
         if skin_temp_c is not None:
             vitals = vitals.field("skin_temp", float(skin_temp_c))
             has_vitals_field = True
-        if ir_raw is not None:
-            vitals = vitals.field("ir_raw", int(ir_raw))
-            has_vitals_field = True
-        if red_raw is not None:
-            vitals = vitals.field("red_raw", int(red_raw))
-            has_vitals_field = True
 
         if has_vitals_field:
+            if ir_raw is not None:
+                vitals = vitals.field("ir_raw", int(ir_raw))
+            if red_raw is not None:
+                vitals = vitals.field("red_raw", int(red_raw))
             points.append(vitals)
 
         # 2) incubator_environment

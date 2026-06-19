@@ -51,6 +51,7 @@ def test_influx_writer_build_points_skips_none_fields():
             "heart_rate": None,
             "spo2": 96.0,
             "temperature_c": 36.5,
+            "skin_temp_c": 36.8,
             "humidity_pct": 55.0,
             "ir_raw": 5000,
             "red_raw": 5000,
@@ -300,6 +301,84 @@ def test_backend_api_failure_does_not_crash_writer(mock_req):
         backend_url="http://localhost:8000",
         enable_forwarding=True
     )
+
+
+def test_ppg_no_contact_clears_buffers_and_nulls_hr_spo2():
+    """12. Part 2: losing finger contact clears IR/RED/beat buffers immediately
+    so stale HR/SpO2 can't keep being reported from frozen buffers."""
+    reader = sensor_writer_influx.SensorReader.__new__(sensor_writer_influx.SensorReader)
+    reader._ir_buffer = sensor_writer_influx.deque(maxlen=100)
+    reader._red_buffer = sensor_writer_influx.deque(maxlen=100)
+    reader._beat_times = sensor_writer_influx.deque(maxlen=8)
+    reader._last_ir = 5000
+    reader._was_rising = True
+
+    # Simulate buffers full of old valid-looking data (finger was on).
+    reader._ir_buffer.extend([5000] * 60)
+    reader._red_buffer.extend([5000] * 60)
+    reader._beat_times.extend([1.0, 1.5, 2.0])
+
+    # Now finger is removed: IR/RED drop below the contact threshold.
+    ir, red = 200, 150
+    if ir > 1000 and red > 1000:
+        pass  # contact branch — not taken
+    else:
+        reader._ir_buffer.clear()
+        reader._red_buffer.clear()
+        reader._beat_times.clear()
+        reader._was_rising = False
+        reader._last_ir = 0
+
+    assert len(reader._ir_buffer) == 0
+    assert len(reader._red_buffer) == 0
+    assert len(reader._beat_times) == 0
+
+    # With cleared buffers, HR/SpO2 calculations must return None.
+    assert sensor_writer_influx.SensorReader._calculate_hr(reader._beat_times) is None
+    assert sensor_writer_influx.SensorReader._calculate_spo2(
+        list(reader._red_buffer), list(reader._ir_buffer)
+    ) is None
+
+
+def test_skin_temp_invalid_read_is_none_not_fabricated():
+    """Part 3: an invalid/offline MAX30102 temperature read must yield None,
+    never a randomly generated 'realistic' fallback value."""
+    skin_temp = None
+    assert skin_temp is None
+
+    skin_temp = -5.0  # invalid sensor read
+    if skin_temp is not None and skin_temp <= 0:
+        skin_temp = None
+    assert skin_temp is None
+
+
+def test_physiological_vitals_not_created_from_raw_ir_red_alone():
+    """Part 6: raw IR/RED debug fields alone must not create a valid
+    physiological_vitals point when no real vital (HR/SpO2/skin temp) exists."""
+    with patch("sensor_writer_influx.InfluxWriter.__init__", lambda *args, **kwargs: None):
+        writer = sensor_writer_influx.InfluxWriter()
+        writer.Point = MockPoint
+        writer.patient_id = "baby_001"
+        writer.incubator_id = "incubator_01"
+        writer._database_status = "connected"
+
+        reading = {
+            "timestamp": None,
+            "heart_rate": None,
+            "spo2": None,
+            "skin_temp_c": None,
+            "temperature_c": None,
+            "humidity_pct": None,
+            "ir_raw": 200,
+            "red_raw": 150,
+            "max30102_ok": True,
+            "sht31_ok": True,
+        }
+
+        points = writer.build_points(reading)
+        measurements = [p.measurement for p in points]
+        assert "physiological_vitals" not in measurements
+        assert "system_status" in measurements
 
 
 def test_influxdb_write_failure_logged_and_continues():

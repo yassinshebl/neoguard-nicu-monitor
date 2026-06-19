@@ -15,6 +15,8 @@ const StatusBadge: React.FC<{ status: AlertStatus }> = ({ status }) => {
       return <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-700 uppercase ring-1 ring-rose-200"><ShieldAlert size={12}/> Emergency</span>;
     case AlertStatus.WARNING:
       return <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-700 uppercase ring-1 ring-amber-200"><AlertTriangle size={12}/> Warning</span>;
+    case AlertStatus.NO_DATA:
+      return <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-500 uppercase ring-1 ring-slate-200">No Data</span>;
     default:
       return <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700 uppercase ring-1 ring-emerald-200"><CheckCircle size={12}/> Stable</span>;
   }
@@ -26,7 +28,8 @@ const Dashboard: React.FC<DashboardProps> = ({ babies, alerts, onSelectBaby }) =
   const severityMap = {
     [AlertStatus.EMERGENCY]: 3,
     [AlertStatus.WARNING]: 2,
-    [AlertStatus.STABLE]: 1
+    [AlertStatus.STABLE]: 1,
+    [AlertStatus.NO_DATA]: 0
   };
 
   const filteredBabies = babies.filter(b => 

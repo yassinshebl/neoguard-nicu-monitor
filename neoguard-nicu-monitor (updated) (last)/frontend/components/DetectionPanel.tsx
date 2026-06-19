@@ -32,7 +32,8 @@ const DetectionPanel: React.FC<DetectionPanelProps> = ({ status }) => {
     recommended_action,
     key_values,
     live_pause_sec,
-    window_max_pause_sec
+    window_max_pause_sec,
+    data_quality
   } = status;
 
   const getClassBadgeColor = () => {
@@ -94,6 +95,13 @@ const DetectionPanel: React.FC<DetectionPanelProps> = ({ status }) => {
             }`}>{severity}</span>
           </div>
         </div>
+
+        {/* Respiration data missing label */}
+        {data_quality?.respiration_data_missing && (
+          <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-slate-200 text-slate-600 w-fit">
+            Respiration data missing
+          </span>
+        )}
 
         {/* Reasons block */}
         {reasons && reasons.length > 0 && (

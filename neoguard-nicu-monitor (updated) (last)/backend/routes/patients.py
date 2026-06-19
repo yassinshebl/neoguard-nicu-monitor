@@ -13,6 +13,11 @@ router = APIRouter()
 
 def build_status(heart_rate: float, spo2: float, skin_temp: float, resp_rate: float) -> str:
     """Build patient alarm status based on clinical threshold rules."""
+    # Do not report STABLE just because every vital is missing — that would
+    # make a fully disconnected patient look clinically fine.
+    if heart_rate is None and spo2 is None and skin_temp is None and resp_rate is None:
+        return "NO_DATA"
+
     if (spo2 is not None and spo2 < 90) or \
        (heart_rate is not None and (heart_rate < 100 or heart_rate > 180)) or \
        (skin_temp is not None and (skin_temp < 35.5 or skin_temp > 38.5)) or \

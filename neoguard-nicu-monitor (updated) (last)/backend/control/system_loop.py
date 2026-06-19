@@ -102,6 +102,7 @@ async def run_system_control_loop(interval_sec: float = 3.0):
             spo2 = vitals.get("spo2")
 
             # 3. Handle Breathing Pause (Simulated or camera respiration)
+            respiration_data_missing = False
             if system_state.sim_state.simulated_apnea:
                 system_state.sim_state.simulated_apnea_pause += interval_sec
                 pause = system_state.sim_state.simulated_apnea_pause
@@ -117,12 +118,15 @@ async def run_system_control_loop(interval_sec: float = 3.0):
                 # duration. Do NOT infer a pause from a low respiration_rate
                 # alone — that conflates "breathing slowly" with "not breathing".
                 camera_breathing_detected = vitals.get("breathing_detected")
-                if camera_breathing_detected is None:
+                respiration_data_missing = camera_breathing_detected is None
+                if respiration_data_missing:
                     logger.warning(
                         "[SYSTEM-LOOP] camera_respiration_missing — no camera "
                         "respiration data available for this cycle. Apnea pause "
                         "cannot be reliably determined from camera data; "
-                        "defaulting pause to 0.0."
+                        "defaulting pause to 0.0 (surfaced via "
+                        "data_quality.respiration_data_missing, NOT treated as "
+                        "confirmed normal breathing)."
                     )
                     pause = 0.0
                 else:
@@ -150,6 +154,7 @@ async def run_system_control_loop(interval_sec: float = 3.0):
                 heart_rate=hr,
                 spo2=spo2,
                 profile=cfg.active_profile,
+                respiration_data_missing=respiration_data_missing,
             )
             detection_result["patient_id"] = patient_id
             update_latest_detection(detection_result)
