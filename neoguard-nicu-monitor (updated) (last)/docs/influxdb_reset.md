@@ -146,6 +146,19 @@ few seconds.
 
 ---
 
+## Note: Committee demo data
+
+Committee Demo Mode seeds raw timelines tagged `source=committee_demo` (and
+`test_mode=true` / `test_type=ml_timeline`) — see
+[`committee_demo_mode.md`](committee_demo_mode.md). This data is **already isolated**
+from live readings: live latest/window queries exclude it, so it does not pollute the
+dashboard or live ML and usually needs no cleanup. If you do want to remove it, you
+can filter on those tags in the InfluxDB UI/Explore, or simply delete and recreate the
+bucket as described above. (The seeder is raw-only — it never writes predictions or
+detection events.)
+
+---
+
 ## Related docs
 
 - [`docs/run_raspberry_pi.md`](run_raspberry_pi.md) — full Pi hardware deployment

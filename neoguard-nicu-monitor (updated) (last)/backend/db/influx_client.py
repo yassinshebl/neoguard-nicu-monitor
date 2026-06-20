@@ -5,12 +5,63 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 import logging
+from typing import Optional
 from datetime import datetime, timezone
 from influxdb_client import InfluxDBClient
 from backend import config
 from backend.neoguard_config import cfg
 
 logger = logging.getLogger(__name__)
+
+
+def _escape_flux_string(value: str) -> str:
+    """
+    Escape a tag value for safe interpolation inside a double-quoted Flux
+    string literal. Prevents an embedded quote/backslash in a tag value
+    (patient_id, source, timeline_id) from breaking the query.
+    """
+    return str(value).replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _demo_filter_lines(source_filter: Optional[str], timeline_id: Optional[str]) -> str:
+    """
+    Build the optional demo Flux filter lines for a window query.
+
+    - If neither filter is given → LIVE mode: exclude seeded demo / test points
+      so live ML, detection and charts never read committee-demo data. Real
+      live rows carry no `source`/`test_mode` tag, so their results are
+      unchanged (the exclusion only drops seeded demo/test rows).
+    - If a filter is given → DEMO mode: include ONLY rows matching that exact
+      source and/or timeline_id (one specific seeded demo run).
+    """
+    lines: list[str] = []
+    if source_filter is None and timeline_id is None:
+        demo_src = _escape_flux_string(cfg.DEMO_SOURCE_TAG)
+        lines.append(
+            f'  |> filter(fn: (r) => not exists r["source"] or r["source"] != "{demo_src}")'
+        )
+        lines.append(
+            '  |> filter(fn: (r) => not exists r["test_mode"] or r["test_mode"] != "true")'
+        )
+    else:
+        if source_filter is not None:
+            lines.append(
+                f'  |> filter(fn: (r) => r["source"] == "{_escape_flux_string(source_filter)}")'
+            )
+        if timeline_id is not None:
+            lines.append(
+                f'  |> filter(fn: (r) => r["timeline_id"] == "{_escape_flux_string(timeline_id)}")'
+            )
+    return "\n".join(lines)
+
+
+# Live-only exclusion lines for "latest" reads (never used for demo ML). Keeps
+# normal latest/live vitals from showing seeded committee-demo points as if
+# they were current live sensor readings.
+_LIVE_EXCLUDE_DEMO = (
+    f'  |> filter(fn: (r) => not exists r["source"] or r["source"] != "{_escape_flux_string(cfg.DEMO_SOURCE_TAG)}")\n'
+    '  |> filter(fn: (r) => not exists r["test_mode"] or r["test_mode"] != "true")'
+)
 
 
 def _apply_freshness(result: dict) -> None:
@@ -61,12 +112,17 @@ def query_latest_sensor_values(patient_id: str) -> dict:
     client = get_influx_client()
     query_api = client.query_api()
     
-    # 1. Try physiological_vitals first (used by simulations / data_writer.py)
+    pid = _escape_flux_string(patient_id)
+
+    # 1. Try physiological_vitals first (used by simulations / data_writer.py).
+    # Live latest must never surface seeded committee-demo / test points as a
+    # current live reading, so demo/test rows are excluded here (Phase 4).
     query_vitals = f'''
     from(bucket: "{config.INFLUX_BUCKET}")
       |> range(start: -24h)
       |> filter(fn: (r) => r._measurement == "physiological_vitals")
-      |> filter(fn: (r) => r.patient_id == "{patient_id}")
+      |> filter(fn: (r) => r.patient_id == "{pid}")
+{_LIVE_EXCLUDE_DEMO}
       |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
       |> group()
       |> sort(columns: ["_time"], desc: true)
@@ -113,7 +169,8 @@ def query_latest_sensor_values(patient_id: str) -> dict:
         from(bucket: "{config.INFLUX_BUCKET}")
           |> range(start: -24h)
           |> filter(fn: (r) => r._measurement == "sensor_data")
-          |> filter(fn: (r) => r.patient_id == "{patient_id}")
+          |> filter(fn: (r) => r.patient_id == "{pid}")
+{_LIVE_EXCLUDE_DEMO}
           |> sort(columns: ["_time"], desc: true)
           |> limit(n: 20)
         '''
@@ -207,24 +264,40 @@ def query_latest_sensor_values(patient_id: str) -> dict:
     return result
 
 
-def query_sensor_window(patient_id: str, minutes: int) -> list[dict]:
+def query_sensor_window(
+    patient_id: str,
+    minutes: int,
+    source_filter: Optional[str] = None,
+    timeline_id: Optional[str] = None,
+) -> list[dict]:
     """
     Retrieves time-series window of vitals for model features / frontend charts.
     Merges both physiological_vitals and sensor_data formats.
+
+    Optional demo filters (used only by demo-mode ML prediction):
+      - source_filter: keep only rows with tag source == source_filter.
+      - timeline_id:   keep only rows with tag timeline_id == timeline_id.
+    When BOTH are None this behaves like the live implementation, additionally
+    excluding seeded committee-demo / test_mode points so live ML never mixes
+    in demo data (real live rows carry neither tag and are unaffected).
     """
     client = get_influx_client()
     query_api = client.query_api()
-    
+
+    pid = _escape_flux_string(patient_id)
+    demo_lines = _demo_filter_lines(source_filter, timeline_id)
+
     # 1. Fetch from physiological_vitals
     query_vitals = f'''
     from(bucket: "{config.INFLUX_BUCKET}")
       |> range(start: -{minutes}m)
       |> filter(fn: (r) => r._measurement == "physiological_vitals")
-      |> filter(fn: (r) => r.patient_id == "{patient_id}")
+      |> filter(fn: (r) => r.patient_id == "{pid}")
+{demo_lines}
       |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
       |> sort(columns: ["_time"], desc: false)
     '''
-    
+
     points = []
     try:
         tables = query_api.query(query_vitals, org=config.INFLUX_ORG)
@@ -249,7 +322,8 @@ def query_sensor_window(patient_id: str, minutes: int) -> list[dict]:
         from(bucket: "{config.INFLUX_BUCKET}")
           |> range(start: -{minutes}m)
           |> filter(fn: (r) => r._measurement == "sensor_data")
-          |> filter(fn: (r) => r.patient_id == "{patient_id}")
+          |> filter(fn: (r) => r.patient_id == "{pid}")
+{demo_lines}
           |> sort(columns: ["_time"], desc: false)
         '''
         try:
@@ -301,15 +375,18 @@ def query_latest_incubator_values(patient_id: str) -> dict:
     client = get_influx_client()
     query_api = client.query_api()
     
+    # Live incubator latest — exclude seeded demo/test points so the system
+    # loop's thermal/humidity control is never driven by demo data (Phase 4).
     query_env = f'''
     from(bucket: "{config.INFLUX_BUCKET}")
       |> range(start: -24h)
       |> filter(fn: (r) => r._measurement == "incubator_environment")
+{_LIVE_EXCLUDE_DEMO}
       |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
       |> sort(columns: ["_time"], desc: true)
       |> limit(n: 1)
     '''
-    
+
     result = {
         "air_temp": None,
         "humidity": None,
@@ -349,6 +426,7 @@ def query_latest_incubator_values(patient_id: str) -> dict:
     from(bucket: "{config.INFLUX_BUCKET}")
       |> range(start: -24h)
       |> filter(fn: (r) => r._measurement == "incubator")
+{_LIVE_EXCLUDE_DEMO}
       |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
       |> sort(columns: ["_time"], desc: true)
       |> limit(n: 1)
@@ -359,7 +437,7 @@ def query_latest_incubator_values(patient_id: str) -> dict:
             for record in table.records:
                 vals = record.values
                 t_val = vals.get("_time")
-                
+
                 if t_val:
                     if t_val.tzinfo is None:
                         t_val = t_val.replace(tzinfo=timezone.utc)
@@ -570,21 +648,34 @@ def write_camera_respiration(reading: dict) -> bool:
         return False
 
 
-def query_camera_respiration_window(patient_id: str, minutes: int) -> list:
+def query_camera_respiration_window(
+    patient_id: str,
+    minutes: int,
+    source_filter: Optional[str] = None,
+    timeline_id: Optional[str] = None,
+) -> list:
     """
     Retrieve a time-series window of camera respiration data for a patient.
 
     Returns a list of dicts, each containing all camera_respiration fields,
     sorted by time ascending. Used for apnea feature extraction.
+
+    Optional demo filters mirror query_sensor_window(): when both are None this
+    is the live implementation plus a seeded-demo exclusion; when set it returns
+    only the matching demo source/timeline.
     """
     client = get_influx_client()
     query_api = client.query_api()
+
+    pid = _escape_flux_string(patient_id)
+    demo_lines = _demo_filter_lines(source_filter, timeline_id)
 
     query = f'''
     from(bucket: "{config.INFLUX_BUCKET}")
       |> range(start: -{minutes}m)
       |> filter(fn: (r) => r._measurement == "camera_respiration")
-      |> filter(fn: (r) => r.patient_id == "{patient_id}")
+      |> filter(fn: (r) => r.patient_id == "{pid}")
+{demo_lines}
       |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
       |> sort(columns: ["_time"], desc: false)
     '''
@@ -638,11 +729,13 @@ def query_latest_camera_respiration(patient_id: str) -> dict:
     client = get_influx_client()
     query_api = client.query_api()
 
+    # Live latest camera reading — exclude seeded demo/test points (Phase 4).
     query = f'''
     from(bucket: "{config.INFLUX_BUCKET}")
       |> range(start: -24h)
       |> filter(fn: (r) => r._measurement == "camera_respiration")
-      |> filter(fn: (r) => r.patient_id == "{patient_id}")
+      |> filter(fn: (r) => r.patient_id == "{_escape_flux_string(patient_id)}")
+{_LIVE_EXCLUDE_DEMO}
       |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
       |> group()
       |> sort(columns: ["_time"], desc: true)

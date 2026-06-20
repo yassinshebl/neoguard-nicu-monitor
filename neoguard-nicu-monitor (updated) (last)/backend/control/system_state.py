@@ -25,7 +25,9 @@ Import these directly where needed:
 """
 
 import logging
-from typing import Optional, Dict, Any
+import threading
+import time
+from typing import Optional, Dict, Any, List
 from backend import config
 from backend.neoguard_config import cfg
 from backend.actuators.driver import create_actuator_driver, SimulationActuatorDriver
@@ -65,6 +67,114 @@ class SystemSimulationState:
 # On the Pi, initialize_hardware() replaces them with real hardware drivers.
 # --------------------------------------------------------------------------
 sim_state = SystemSimulationState()
+
+
+# --------------------------------------------------------------------------
+# Committee Demo Context (Phase 2)
+# --------------------------------------------------------------------------
+# A single, lock-guarded "active demo context". When active, the system loop
+# passes source+timeline_id filters to the targeted ML model so it reads ONLY
+# the seeded demo timeline (never live readings, never an older demo run).
+# When inactive/expired/reset, the loop passes no filters and behaves exactly
+# like normal live mode. Only ONE demo context can be active at a time; seeding
+# a new demo replaces the old one. This holds NO secrets — only tag values and
+# timestamps.
+class _DemoContext:
+    """Thread-safe holder for the single active committee demo context."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._active = False
+        self._case_name: Optional[str] = None
+        self._patient_id: Optional[str] = None
+        self._source: Optional[str] = None
+        self._timeline_id: Optional[str] = None
+        self._activated_at: float = 0.0
+        self._expires_at: float = 0.0
+        self._target_models: List[str] = []
+
+    def activate(
+        self,
+        case_name: str,
+        patient_id: str,
+        source: str,
+        timeline_id: str,
+        target_models: List[str],
+        ttl_sec: int,
+    ) -> Dict[str, Any]:
+        """Replace any existing context with a new active demo context."""
+        now = time.time()
+        with self._lock:
+            self._active = True
+            self._case_name = case_name
+            self._patient_id = patient_id
+            self._source = source
+            self._timeline_id = timeline_id
+            self._target_models = list(target_models)
+            self._activated_at = now
+            self._expires_at = now + max(1, int(ttl_sec))
+            return self._snapshot_locked(now)
+
+    def clear(self) -> None:
+        """Immediately deactivate the demo context (reset → live mode)."""
+        with self._lock:
+            self._active = False
+            self._case_name = None
+            self._patient_id = None
+            self._source = None
+            self._timeline_id = None
+            self._target_models = []
+            self._activated_at = 0.0
+            self._expires_at = 0.0
+
+    def get(self) -> Optional[Dict[str, Any]]:
+        """
+        Return a snapshot dict of the active context, or None if there is no
+        active context or it has expired. Auto-clears expired contexts so the
+        system transparently returns to live mode.
+        """
+        now = time.time()
+        with self._lock:
+            if not self._active:
+                return None
+            if now >= self._expires_at:
+                # Expired — auto-return to live mode.
+                self._active = False
+                self._case_name = None
+                self._patient_id = None
+                self._source = None
+                self._timeline_id = None
+                self._target_models = []
+                self._activated_at = 0.0
+                self._expires_at = 0.0
+                return None
+            return self._snapshot_locked(now)
+
+    def _snapshot_locked(self, now: float) -> Dict[str, Any]:
+        return {
+            "active": True,
+            "case_name": self._case_name,
+            "patient_id": self._patient_id,
+            "source": self._source,
+            "timeline_id": self._timeline_id,
+            "activated_at": self._activated_at,
+            "expires_at": self._expires_at,
+            "remaining_sec": max(0, int(self._expires_at - now)),
+            "target_models": list(self._target_models),
+        }
+
+
+demo_context = _DemoContext()
+
+
+def get_active_demo_context() -> Optional[Dict[str, Any]]:
+    """
+    Return the active demo context snapshot, or None when in live mode
+    (no context, or context expired/reset). Safe to call from the system loop
+    and from FastAPI routes concurrently.
+    """
+    return demo_context.get()
+
 
 # Default: safe simulation driver (no GPIO, just logging)
 driver = SimulationActuatorDriver()

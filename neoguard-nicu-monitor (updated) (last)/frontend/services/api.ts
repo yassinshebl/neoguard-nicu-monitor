@@ -245,3 +245,74 @@ export async function resetSimulation(): Promise<any> {
     }
     return response.json();
 }
+
+// ---------------------------------------------------------------------------
+// Committee Demo Mode
+// ---------------------------------------------------------------------------
+
+export interface DemoContext {
+    case_name: string;
+    patient_id: string;
+    source: string;
+    timeline_id: string;
+    expires_at: string;
+    remaining_sec: number;
+    target_models: string[];
+}
+
+export interface DemoStatus {
+    enabled: boolean;
+    active: boolean;
+    context: DemoContext | null;
+}
+
+/**
+ * Read whether demo mode is enabled and the active demo context (if any).
+ * Not gated — returns { enabled: false } when demo mode is off.
+ */
+export async function fetchDemoStatus(): Promise<DemoStatus> {
+    const response = await fetch(`${API_BASE_URL}/demo/status`);
+    if (!response.ok) {
+        throw new Error(`Failed to fetch demo status: ${response.statusText}`);
+    }
+    return response.json();
+}
+
+/** Shared POST helper for demo seed/reset endpoints with 403-aware errors. */
+async function postDemo(path: string): Promise<any> {
+    const response = await fetch(`${API_BASE_URL}${path}`, { method: 'POST' });
+    if (!response.ok) {
+        let detail = response.statusText;
+        try {
+            const body = await response.json();
+            if (body && body.detail) detail = body.detail;
+        } catch {
+            /* ignore body parse errors */
+        }
+        if (response.status === 403) {
+            throw new Error(`Demo mode is disabled (403): ${detail}`);
+        }
+        throw new Error(`Demo request failed: ${detail}`);
+    }
+    return response.json();
+}
+
+/** Seed an S1-style stable baseline demo (apnea + sepsis). */
+export async function seedDemoStable(): Promise<any> {
+    return postDemo('/demo/seed/stable');
+}
+
+/** Seed an S2-style apnea + SVS demo (apnea only). */
+export async function seedDemoApnea(): Promise<any> {
+    return postDemo('/demo/seed/apnea');
+}
+
+/** Seed an S3-style sepsis prediction demo (sepsis only). */
+export async function seedDemoSepsis(): Promise<any> {
+    return postDemo('/demo/seed/sepsis');
+}
+
+/** Clear the active demo context and return to live sensor mode. */
+export async function resetDemo(): Promise<any> {
+    return postDemo('/demo/reset');
+}

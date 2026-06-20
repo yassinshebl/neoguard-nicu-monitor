@@ -210,6 +210,38 @@ This is consistent across:
 
 ---
 
+## Committee Demo Mode (Optional)
+
+Committee Demo Mode lets the dashboard seed a complete backdated raw telemetry
+timeline so the **real** apnea/sepsis models run on it via the normal Pi system loop
+— without shortening model windows or needing SSH access. It is **additive and
+opt-in**: when no demo is active, live operation is unchanged.
+
+| Variable | Default | Purpose |
+|----------|:-------:|---------|
+| `DEMO_MODE_ENABLED` | `false` | Master switch for the demo seed/reset endpoints |
+| `DEMO_SOURCE_TAG` | `committee_demo` | `source` tag on every seeded point (isolates demo from live data) |
+| `DEMO_CONTEXT_TTL_SEC` | `900` | Seconds a demo context stays active before auto-expiry |
+
+The demo **seed/reset** endpoints return **HTTP 403** unless `ENABLE_SCENARIO_TESTING=true`
+**or** `DEMO_MODE_ENABLED=true`. For a committee run on the Pi:
+
+```env
+DEPLOYMENT_ROLE=raspberry_pi
+ENABLE_CONTROL_LOOP=true
+ENABLE_SCENARIO_TESTING=true
+DEMO_MODE_ENABLED=true
+THRESHOLD_PROFILE=bench_23yo_servo
+PREVENTION_ENABLED=true
+```
+
+Seeded points are isolated from live sensor data by their `source=committee_demo` and
+unique `timeline_id` tags; live latest/window queries exclude them, so demo data never
+pollutes live vitals, thermal/humidity control, or live ML. Full details:
+[`docs/committee_demo_mode.md`](docs/committee_demo_mode.md).
+
+---
+
 ## Environment File Reference
 
 | File | Machine | Purpose |

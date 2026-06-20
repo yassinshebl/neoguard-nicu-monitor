@@ -92,7 +92,12 @@ def get_main_contributors(readings: dict) -> list[str]:
     return contributors
 
 
-def predict_sepsis(patient_id: str, window_minutes: float = 360) -> dict:
+def predict_sepsis(
+    patient_id: str,
+    window_minutes: float = 360,
+    source_filter: str = None,
+    timeline_id: str = None,
+) -> dict:
     """
     Run Sepsis physiological deterioration score prediction over a sliding window.
 
@@ -101,12 +106,26 @@ def predict_sepsis(patient_id: str, window_minutes: float = 360) -> dict:
     below) — but it must refuse entirely (success=False) if there is NO data
     at all, or only stale data, instead of producing a fully-fabricated
     "Low Risk" result from 100% imputed defaults.
+
+    Optional demo filters (source_filter, timeline_id) are forwarded to the
+    Influx window query so a committee-demo prediction reads ONLY the seeded
+    timeline. They do not change the model, thresholds, or window length. When
+    both are None the live window query runs exactly as before. Sepsis remains
+    advisory only — it never drives any actuator.
     """
+    demo_mode = source_filter is not None or timeline_id is not None
+    meta = {
+        "data_source": source_filter if demo_mode else "live",
+        "timeline_id": timeline_id,
+        "demo_mode": demo_mode,
+    }
+
     bundle = model_loader.load_sepsis_model()
     if not bundle:
         return {
             "success": False,
-            "error": "Sepsis ML model not loaded."
+            "error": "Sepsis ML model not loaded.",
+            **meta,
         }
 
     feature_cols = bundle["feature_cols"]
@@ -114,8 +133,14 @@ def predict_sepsis(patient_id: str, window_minutes: float = 360) -> dict:
     imputer = bundle.get("imputer")
     scaler = bundle.get("scaler")
 
-    # Query window data
-    points = influx_client.query_sensor_window(patient_id, int(window_minutes))
+    # Query window data. Pass demo filters only when set so the live call
+    # signature stays identical to before (preserves existing callers/mocks).
+    query_kwargs = {}
+    if source_filter is not None:
+        query_kwargs["source_filter"] = source_filter
+    if timeline_id is not None:
+        query_kwargs["timeline_id"] = timeline_id
+    points = influx_client.query_sensor_window(patient_id, int(window_minutes), **query_kwargs)
     window_points = len(points)
     data_status = feature_extraction.assess_window_data_status(
         points, cfg.VITALS_FRESHNESS_WINDOW_SEC
@@ -127,6 +152,7 @@ def predict_sepsis(patient_id: str, window_minutes: float = 360) -> dict:
             "error": "No fresh sensor data available for prediction.",
             "data_status": "missing",
             "window_points": 0,
+            **meta,
         }
     if data_status == "stale":
         return {
@@ -134,6 +160,7 @@ def predict_sepsis(patient_id: str, window_minutes: float = 360) -> dict:
             "error": "Sensor data is stale; prediction skipped.",
             "data_status": "stale",
             "window_points": window_points,
+            **meta,
         }
 
     # Preprocess & Extract features
@@ -197,10 +224,12 @@ def predict_sepsis(patient_id: str, window_minutes: float = 360) -> dict:
             "window_quality": features.get("window_quality", "optimal"),
             "data_status": data_status,
             "window_points": window_points,
+            **meta,
         }
     except Exception as e:
         logger.error(f"Inference error in Sepsis model: {e}")
         return {
             "success": False,
-            "error": f"Model inference error: {str(e)}"
+            "error": f"Model inference error: {str(e)}",
+            **meta,
         }

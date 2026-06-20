@@ -10,6 +10,7 @@ import PreventionPanel from './PreventionPanel';
 import ThermalPanel from './ThermalPanel';
 import EventLog from './EventLog';
 import SimulationPanel from './SimulationPanel';
+import DemoPanel from './DemoPanel';
 import DetectionPanel from './DetectionPanel';
 import HumidityPanel from './HumidityPanel';
 
@@ -323,6 +324,9 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ baby, role, onBack, onUpd
               </button>
             )}
           </div>
+
+          {/* Committee Demo Mode Panel */}
+          <DemoPanel onDemoAction={refreshPatientData} />
 
           {/* Simulation Controls Panel */}
           <SimulationPanel onSimulationAction={refreshPatientData} />

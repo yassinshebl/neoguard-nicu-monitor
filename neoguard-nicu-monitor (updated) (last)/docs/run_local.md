@@ -142,3 +142,31 @@ Inside the **Patient Detail** page (after selecting a neonate on the dashboard),
 - **Simulate Sepsis Score**: Adjust the slider and click "Apply" to test sepsis warnings.
 - **Incubator Temperature / Humidity**: Overrides sensor values to verify the heater/fan hysteresis states and relative humidity alarms.
 - **Reset**: Resets all active overrides, returning the system to normal telemetry mode.
+
+---
+
+## 10. Committee Demo Mode (Optional)
+
+A separate **Committee Demo Mode** panel (above the simulation controls) seeds a
+complete backdated raw telemetry timeline so the **real** apnea/sepsis models run on
+it via the system loop — without shortening the 7.5-min / 6-hour windows. It is gated
+and returns **403** unless you enable it:
+
+```ini
+ENABLE_SCENARIO_TESTING=true
+# or
+DEMO_MODE_ENABLED=true
+```
+
+Locally, the demo predictions are produced by the control loop, so run the backend
+with `ENABLE_CONTROL_LOOP=true` (and `DEPLOYMENT_ROLE=raspberry_pi` to actually start
+the loop) if you want to watch the model pick up the seeded timeline. You can also
+seed a timeline directly from the CLI:
+
+```bash
+python backend/dev_tools/seed_ml_patient_timelines.py \
+  --case s2 --use-active-patient --source committee_demo --allow-remote
+```
+
+Full walkthrough and the s1–s4 case descriptions:
+[**Committee Demo Mode**](committee_demo_mode.md).

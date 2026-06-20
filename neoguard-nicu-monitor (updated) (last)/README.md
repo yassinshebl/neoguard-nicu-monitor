@@ -19,6 +19,7 @@ Welcome to **NeoGuard**, an integrated physical neonatal ICU patient telemetry m
 - **Read-Only GET Endpoints**: All GET API endpoints are strictly read-only — they never trigger actuator state changes. Actuator control is exclusive to the background system loop.
 - **No Fake Default Sensor Values**: When InfluxDB returns no data, the API propagates `null` values to the frontend instead of masking failures with hardcoded defaults. The dashboard handles "No data" states gracefully.
 - **Interactive Simulation Controls**: Developer overlays in the frontend to trigger apnea, sepsis, thermal, and humidity overrides for testing.
+- **Committee Demo Mode (opt-in)**: A dashboard panel seeds a complete, backdated raw telemetry timeline (`source=committee_demo`, unique `timeline_id`) so the **real** apnea/sepsis models run on the seeded data via the normal Pi system loop — **without shortening the 7.5-min / 6-hour windows** and without SSH access. Live and demo data never mix, SVS only starts through the normal prevention logic, and sepsis stays advisory. Gated behind `ENABLE_SCENARIO_TESTING`/`DEMO_MODE_ENABLED` (403 otherwise). See [**Committee Demo Mode**](docs/committee_demo_mode.md).
 
 ---
 
@@ -56,6 +57,7 @@ neoguard-nicu-monitor/
 │   │   ├── apnea_detection.py           # POST/GET detection endpoints
 │   │   ├── prevention.py                # POST enable/disable/acknowledge
 │   │   ├── simulation.py                # POST simulation overrides
+│   │   ├── demo.py                      # Committee demo seed/reset/status (gated)
 │   │   └── vitals.py, health.py, events.py, debug.py
 │   └── tests/                           # 165 unit tests (pytest)
 ├── frontend/
@@ -65,6 +67,7 @@ neoguard-nicu-monitor/
 │   │   ├── DetectionPanel.tsx           # Live apnea detection card
 │   │   ├── PreventionPanel.tsx          # SVS/Rescue status card
 │   │   ├── HumidityPanel.tsx            # Humidity + humidifier card
+│   │   ├── DemoPanel.tsx                # Committee Demo Mode controls
 │   │   └── ...                          # ThermalPanel, EventLog, SimulationPanel
 │   └── services/api.ts                  # Frontend API integration
 ├── pi_services/
@@ -92,6 +95,7 @@ neoguard-nicu-monitor/
 | 🌐 [**Server Deployment Log**](docs/server_deployment_log.md) | DigitalOcean cloud deployment configuration |
 | 📋 [**Integration Audit**](docs/integration_audit.md) | InfluxDB schema, ML model specs, API contract |
 | 🗑️ [**InfluxDB Delete & Reinitialize**](docs/influxdb_reset.md) | How to wipe the bucket clean and reseed only the measurements NeoGuard actually uses |
+| 🎓 [**Committee Demo Mode**](docs/committee_demo_mode.md) | How the demo test cases (s1–s4) work and how to run them from the dashboard or CLI |
 
 ---
 
@@ -99,5 +103,11 @@ neoguard-nicu-monitor/
 
 ```bash
 python -m pytest backend/tests -v
-# Expected: 165 passed
+```
+
+Committee Demo Mode adds its own suite:
+
+```bash
+python -m pytest backend/tests/test_demo_mode.py -q
+# 20 passed — query filters, live/demo isolation, context lifecycle, endpoint gating
 ```

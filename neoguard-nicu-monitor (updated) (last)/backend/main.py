@@ -21,6 +21,7 @@ from backend.routes import (
     events,
     simulation,
     apnea_detection,
+    demo,
 )
 
 logger = logging.getLogger(__name__)
@@ -115,3 +116,4 @@ app.include_router(prevention.router)
 app.include_router(events.router)
 app.include_router(simulation.router)
 app.include_router(apnea_detection.router)
+app.include_router(demo.router)

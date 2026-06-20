@@ -221,10 +221,29 @@ async def run_system_control_loop(interval_sec: float = 3.0):
                 if now - last_apnea_prediction_time >= cfg.APNEA_PREDICTION_INTERVAL_SEC:
                     last_apnea_prediction_time = now
                     try:
+                        # Committee demo: if an active demo context targets the
+                        # apnea model for THIS patient, read only the seeded demo
+                        # timeline (source + timeline_id). Otherwise run live with
+                        # no filters (identical to normal operation).
+                        demo_ctx = system_state.get_active_demo_context()
+                        apnea_kwargs = {}
+                        if (
+                            demo_ctx
+                            and "apnea" in demo_ctx["target_models"]
+                            and demo_ctx["patient_id"] == patient_id
+                        ):
+                            apnea_kwargs = {
+                                "source_filter": demo_ctx["source"],
+                                "timeline_id": demo_ctx["timeline_id"],
+                            }
                         apnea_pred = apnea_service.predict_apnea(
-                            patient_id, window_minutes=7.5
+                            patient_id, window_minutes=7.5, **apnea_kwargs
                         )
                         if apnea_pred and apnea_pred.get("success"):
+                            # Tag the stored result with the demo case name for
+                            # readback/debug when this was a demo prediction.
+                            if apnea_kwargs and demo_ctx:
+                                apnea_pred["case_name"] = demo_ctx.get("case_name")
                             # Store in InfluxDB for dashboard/history
                             store_prediction_in_influx(patient_id, apnea_pred, None)
                             # Feed into prevention state machine (on_apnea_prediction
@@ -271,10 +290,27 @@ async def run_system_control_loop(interval_sec: float = 3.0):
             if now - last_sepsis_prediction_time >= cfg.SEPSIS_PREDICTION_INTERVAL_SEC:
                 last_sepsis_prediction_time = now
                 try:
+                    # Committee demo: if an active demo context targets the
+                    # sepsis model for THIS patient, read only the seeded demo
+                    # timeline. Otherwise run live with no filters. Sepsis is
+                    # advisory only and never drives any actuator.
+                    demo_ctx = system_state.get_active_demo_context()
+                    sepsis_kwargs = {}
+                    if (
+                        demo_ctx
+                        and "sepsis" in demo_ctx["target_models"]
+                        and demo_ctx["patient_id"] == patient_id
+                    ):
+                        sepsis_kwargs = {
+                            "source_filter": demo_ctx["source"],
+                            "timeline_id": demo_ctx["timeline_id"],
+                        }
                     sepsis_pred = sepsis_service.predict_sepsis(
-                        patient_id, window_minutes=360.0
+                        patient_id, window_minutes=360.0, **sepsis_kwargs
                     )
                     if sepsis_pred and sepsis_pred.get("success"):
+                        if sepsis_kwargs and demo_ctx:
+                            sepsis_pred["case_name"] = demo_ctx.get("case_name")
                         # Store in InfluxDB
                         store_prediction_in_influx(patient_id, None, sepsis_pred)
                         # Log the result (advisory is computed on-demand in GET endpoints)

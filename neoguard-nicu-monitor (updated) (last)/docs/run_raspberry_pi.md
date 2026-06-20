@@ -296,3 +296,35 @@ sudo systemctl status neoguard-sensors neoguard-camera
 | SVS audio self-test | `python pi_services/svs/audio_svs_controller.py 5` | No errors, vibration felt/heard |
 | Termination self-test | `TERMINATION_ENABLED=true python -m pi_services.termination.termination_actuator_controller --device plughw:2,0 --freq 250 --amp 0.15 --duration 4` | No errors, short burst felt/heard |
 | Camera JSON output | `camera_respiration_service.py --json-output` | `breathing_detected`, `mean_rr`, `max_pause_sec` in output |
+
+---
+
+## Committee Demo Mode (presentation without SSH)
+
+To demonstrate the **real** apnea/sepsis models in front of a committee without
+shortening the 7.5-min / 6-hour windows and without touching a terminal during the
+discussion, enable Committee Demo Mode **before** the session in the Pi `.env`:
+
+```env
+DEPLOYMENT_ROLE=raspberry_pi
+ENABLE_CONTROL_LOOP=true
+ENABLE_SCENARIO_TESTING=true
+DEMO_MODE_ENABLED=true
+THRESHOLD_PROFILE=bench_23yo_servo
+PREVENTION_ENABLED=true
+```
+
+Then drive everything from the dashboard's **Committee Demo Mode** panel:
+
+1. Press **`Apnea + SVS Demo`** → wait one apnea interval (~60 s). The system loop runs
+   the real apnea model on the seeded timeline; SVS starts **only** if it returns
+   Medium/High through the normal prevention manager.
+2. Press **`Sepsis Prediction Demo`** → wait one sepsis interval (~5 min). Sepsis is
+   advisory only — **no actuator fires**.
+3. Press **`Reset Demo Mode`** → returns to live sensor mode.
+
+The seeded data is tagged `source=committee_demo` with a unique `timeline_id`, so it
+never mixes with live sensor readings, thermal/humidity control, or live ML. The Pi's
+sensor writer, camera service, and control loop keep running normally throughout.
+
+Full details and the s1–s4 case descriptions: [`docs/committee_demo_mode.md`](committee_demo_mode.md).

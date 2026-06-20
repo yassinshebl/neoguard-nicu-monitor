@@ -112,6 +112,32 @@ class NeoGuardConfig:
     )
 
     # ------------------------------------------------------------------
+    # Committee Demo Mode (additive, opt-in, safe)
+    # ------------------------------------------------------------------
+    # Optional presentation mode that lets the dashboard seed a complete raw
+    # demo telemetry timeline into InfluxDB so the normal Pi system loop runs
+    # the REAL apnea/sepsis models on it — without shortening model windows or
+    # needing SSH access. Demo seed/reset endpoints are gated: they only work
+    # when ENABLE_SCENARIO_TESTING=true OR DEMO_MODE_ENABLED=true, and return
+    # HTTP 403 otherwise. This never affects normal live-sensor operation.
+    DEMO_MODE_ENABLED: bool = field(
+        default_factory=lambda: _env_bool("DEMO_MODE_ENABLED", False)
+    )
+    # Tag value written on every seeded demo point (Influx tag "source"). Live
+    # sensor data never carries this tag, which is exactly how demo and live
+    # readings are kept isolated during ML prediction and latest-vitals reads.
+    DEMO_SOURCE_TAG: str = field(
+        default_factory=lambda: _env_str("DEMO_SOURCE_TAG", "committee_demo")
+    )
+    # How long (seconds) an activated demo context stays active before it
+    # auto-expires and the system returns to live mode. Reset clears it sooner.
+    # Default 900s (15 min) so a sepsis demo (300s prediction interval) fires
+    # comfortably before the context expires.
+    DEMO_CONTEXT_TTL_SEC: int = field(
+        default_factory=lambda: _env_int("DEMO_CONTEXT_TTL_SEC", 900)
+    )
+
+    # ------------------------------------------------------------------
     # Operating Mode
     # ------------------------------------------------------------------
     # When True, actuator commands are logged but no real GPIO is used.

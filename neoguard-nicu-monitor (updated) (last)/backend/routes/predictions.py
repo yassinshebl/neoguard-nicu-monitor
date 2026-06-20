@@ -27,6 +27,24 @@ class PredictionRequest(BaseModel):
     store_result: bool = True
 
 
+def _attach_demo_metadata(point: Point, res: dict) -> Point:
+    """
+    Attach safe demo metadata fields to a stored prediction point. Strings stay
+    strings, booleans stay booleans — no type conflicts. data_source/demo_mode
+    are always written (consistent type across live + demo points); timeline_id
+    and case_name only when present. Never stores tokens or secrets.
+    """
+    point = point.field("data_source", str(res.get("data_source", "live")))
+    point = point.field("demo_mode", bool(res.get("demo_mode", False)))
+    timeline_id = res.get("timeline_id")
+    if timeline_id:
+        point = point.field("timeline_id", str(timeline_id))
+    case_name = res.get("case_name")
+    if case_name:
+        point = point.field("case_name", str(case_name))
+    return point
+
+
 def store_prediction_in_influx(patient_id: str, apnea_res: Optional[dict], sepsis_res: Optional[dict]):
     """Write ML prediction scores to InfluxDB for historical tracking and quick loading."""
     client = influx_client.get_influx_client()
@@ -52,6 +70,7 @@ def store_prediction_in_influx(patient_id: str, apnea_res: Optional[dict], sepsi
             .field("data_status", apnea_res.get("data_status", "present"))
             .time(now)
         )
+        apnea_point = _attach_demo_metadata(apnea_point, apnea_res)
         points.append(apnea_point)
 
     if sepsis_res and sepsis_res.get("success"):
@@ -70,6 +89,7 @@ def store_prediction_in_influx(patient_id: str, apnea_res: Optional[dict], sepsi
             .field("data_status", sepsis_res.get("data_status", "present"))
             .time(now)
         )
+        sepsis_point = _attach_demo_metadata(sepsis_point, sepsis_res)
         points.append(sepsis_point)
         
     if points:
@@ -145,6 +165,10 @@ def get_latest_predictions(patient_id: str):
                     "feature_quality": json.loads(vals.get("feature_quality_json", "{}")),
                     "window_points": int(vals.get("window_points")) if vals.get("window_points") is not None else None,
                     "data_status": vals.get("data_status", "present"),
+                    "data_source": vals.get("data_source", "live"),
+                    "demo_mode": bool(vals.get("demo_mode", False)),
+                    "timeline_id": vals.get("timeline_id"),
+                    "case_name": vals.get("case_name"),
                     "timestamp": t_val.isoformat() if hasattr(t_val, "isoformat") else (str(t_val) if t_val else None),
                 }
                 break
@@ -177,6 +201,10 @@ def get_latest_predictions(patient_id: str):
                     "feature_quality": json.loads(vals.get("feature_quality_json", "{}")),
                     "window_points": int(vals.get("window_points")) if vals.get("window_points") is not None else None,
                     "data_status": vals.get("data_status", "present"),
+                    "data_source": vals.get("data_source", "live"),
+                    "demo_mode": bool(vals.get("demo_mode", False)),
+                    "timeline_id": vals.get("timeline_id"),
+                    "case_name": vals.get("case_name"),
                     "timestamp": t_val.isoformat() if hasattr(t_val, "isoformat") else (str(t_val) if t_val else None),
                 }
                 break

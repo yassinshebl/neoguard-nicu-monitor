@@ -58,8 +58,29 @@ neoguard-nicu-monitor/
 
 | Measurement | Tags | Fields |
 |:------------|:-----|:-------|
-| `apnea_predictions` | `patient_id`, `model_name`, `model_version` | `prediction`, `probability`, `status`, `threshold_used`, `feature_quality_json` |
-| `sepsis_predictions` | `patient_id`, `model_name`, `model_version` | `score`, `percentage`, `risk_level`, `recommendation`, `contributors_json`, `feature_quality_json` |
+| `apnea_predictions` | `patient_id`, `model_name`, `model_version` | `prediction`, `probability`, `status`, `threshold_used`, `feature_quality_json`, `data_source`, `demo_mode`, *(opt)* `timeline_id`, `case_name` |
+| `sepsis_predictions` | `patient_id`, `model_name`, `model_version` | `score`, `percentage`, `risk_level`, `recommendation`, `contributors_json`, `feature_quality_json`, `data_source`, `demo_mode`, *(opt)* `timeline_id`, `case_name` |
+
+> **Committee demo metadata.** Predictions carry `data_source` (`"live"` /
+> `"committee_demo"`) and `demo_mode` (bool) on every write; `timeline_id` and
+> `case_name` are written only for demo predictions. Live predictions are
+> `data_source="live"`, `demo_mode=false`.
+
+### Committee Demo Mode tags (seeded raw timelines)
+
+Demo timelines written by `seed_ml_patient_timelines.py` add these tags to the raw
+measurements (`physiological_vitals`, `incubator_environment`, `camera_respiration`,
+`system_status`, `system_events`, `patient_info`):
+
+| Tag | Value | Purpose |
+|:----|:------|:--------|
+| `source` | `committee_demo` | Isolates demo data from live sensor data |
+| `timeline_id` | unique per seed run | Isolates a new demo run from an older one |
+| `test_mode` / `test_type` | `true` / `ml_timeline` | Marks seeded test data |
+
+Live latest/window queries exclude `source=committee_demo` and `test_mode=true`, so
+seeded data never appears as live readings. See
+[`committee_demo_mode.md`](committee_demo_mode.md).
 
 ### Detection & Control Measurements
 
@@ -140,6 +161,7 @@ All GET endpoints are strictly read-only — they **never** trigger actuator sta
 | `GET /api/patients/{id}/predictions/latest` | Latest stored ML predictions |
 | `GET /api/health` | Backend health check |
 | `GET /api/events` | Historical system events from InfluxDB |
+| `GET /api/demo/status` | Committee demo status: enabled, active, current context (ungated) |
 
 ### Action Endpoints (POST)
 
@@ -155,6 +177,14 @@ All GET endpoints are strictly read-only — they **never** trigger actuator sta
 | `POST /api/simulation/trigger-temp` | Simulate temperature (dev only) |
 | `POST /api/simulation/trigger-humidity` | Simulate humidity (dev only) |
 | `POST /api/simulation/reset` | Reset all simulation overrides |
+| `POST /api/demo/seed/stable` | Seed s1 baseline demo + activate context (gated, 403 otherwise) |
+| `POST /api/demo/seed/apnea` | Seed s2 apnea demo + activate context (gated) |
+| `POST /api/demo/seed/sepsis` | Seed s3 sepsis demo + activate context (gated) |
+| `POST /api/demo/reset` | Clear the active demo context (gated) |
+
+> Demo seed/reset endpoints require `ENABLE_SCENARIO_TESTING=true` or
+> `DEMO_MODE_ENABLED=true`; they never call the prevention manager or actuators. See
+> [`committee_demo_mode.md`](committee_demo_mode.md).
 
 ---
 
@@ -170,6 +200,7 @@ All GET endpoints are strictly read-only — they **never** trigger actuator sta
 | `ThermalPanel` | Heater/fan hysteresis status in PatientDetail |
 | `EventLog` | Searchable table of historical system events |
 | `SimulationPanel` | Developer controls for injecting test overrides |
+| `DemoPanel` | Committee Demo Mode: seed s1/s2/s3 timelines, show active context, reset |
 
 ---
 
