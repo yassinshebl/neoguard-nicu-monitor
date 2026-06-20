@@ -35,13 +35,13 @@ class TestNeoGuardConfigDefaults:
     def test_vibration_on_off_defaults(self):
         from backend.neoguard_config import NeoGuardConfig
         cfg = NeoGuardConfig()
-        assert cfg.VIBRATION_ON_SEC == 10
+        assert cfg.VIBRATION_ON_SEC == 20
         assert cfg.VIBRATION_OFF_SEC == 20
 
     def test_vibration_cycle_property(self):
         from backend.neoguard_config import NeoGuardConfig
         cfg = NeoGuardConfig()
-        assert cfg.vibration_cycle_sec == 30  # 10 + 20
+        assert cfg.vibration_cycle_sec == 40  # 20 + 20
 
     def test_cooldown_defaults(self):
         from backend.neoguard_config import NeoGuardConfig
@@ -196,7 +196,7 @@ class TestNeoGuardConfigEnvOverrides:
         monkeypatch.setenv("VIBRATION_ON_SEC", "abc")
         from backend.neoguard_config import NeoGuardConfig
         cfg = NeoGuardConfig()
-        assert cfg.VIBRATION_ON_SEC == 10  # Falls back to default
+        assert cfg.VIBRATION_ON_SEC == 20  # Falls back to default
 
 
 class TestModuleSingleton:

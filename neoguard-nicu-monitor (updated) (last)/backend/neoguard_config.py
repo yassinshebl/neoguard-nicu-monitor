@@ -237,7 +237,7 @@ class NeoGuardConfig:
 
     # Vibration motor ON time within a session cycle (seconds).
     VIBRATION_ON_SEC: int = field(
-        default_factory=lambda: _env_int("VIBRATION_ON_SEC", 10)
+        default_factory=lambda: _env_int("VIBRATION_ON_SEC", 20)
     )
 
     # Vibration motor OFF (rest) time within a session cycle (seconds).
