@@ -389,7 +389,7 @@ def detect_apnea_live(
 
 def detect_apnea_from_window(
     patient_id: str,
-    window_minutes: float = 1.0,
+    window_minutes: float = 0.15,
     profile: Optional[ThresholdProfile] = None,
 ) -> Dict[str, Any]:
     """

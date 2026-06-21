@@ -61,7 +61,7 @@ MIN_BREATH_CYCLE_SEC = 0.3          # Minimum time between breath peaks (ignore 
 MAX_BREATH_CYCLE_SEC = 15.0         # Maximum time for a single breath cycle
 
 # Feature calculation
-FEATURE_WINDOW_SEC = 60.0           # Rolling window for RR statistics (seconds)
+FEATURE_WINDOW_SEC = 4.0            # Rolling window for RR statistics (seconds)
 BREATH_HISTORY_SIZE = 300           # Max breath timestamps to keep
 
 # Signal quality

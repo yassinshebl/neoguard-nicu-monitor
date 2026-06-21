@@ -18,10 +18,10 @@ logger = logging.getLogger(__name__)
 class BreathingMonitor:
     """
     Monitors infant respiration signals and PPG vitals in real-time.
-    Manages a rolling window buffer of the last 60 seconds of samples.
+    Manages a rolling window buffer of the last 4 seconds of samples.
     """
 
-    def __init__(self, config: NeoGuardConfig, window_size_sec: float = 60.0):
+    def __init__(self, config: NeoGuardConfig, window_size_sec: float = 4.0):
         self._cfg = config
         self._window_size_sec = window_size_sec
         self._buffer: List[Dict[str, Any]] = []

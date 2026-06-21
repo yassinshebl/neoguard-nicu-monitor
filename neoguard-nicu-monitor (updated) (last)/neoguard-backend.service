@@ -1,0 +1,14 @@
+[Unit]
+Description=NeoGuard NICU Monitor Backend (FastAPI)
+After=network.target
+
+[Service]
+User=nicu-pi5
+WorkingDirectory=/home/nicu-pi5/Final/Cognitive-Incubator/neoguard-nicu-monitor (updated) (last)
+EnvironmentFile=/home/nicu-pi5/Final/Cognitive-Incubator/neoguard-nicu-monitor (updated) (last)/.env
+ExecStart=/home/nicu-pi5/nicu_sensor_pi/sensor_env/bin/uvicorn backend.main:app --host 0.0.0.0 --port 8000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
