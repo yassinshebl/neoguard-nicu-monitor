@@ -99,7 +99,8 @@ class AudioSVSController:
     def __init__(self):
         self.enabled: bool = _env_bool("SVS_AUDIO_ENABLED", False)
         self.device_id: int = _env_int("SVS_AUDIO_DEVICE_ID", 1)
-        self.gpio_pin: int = _env_int("GPIO_PIN_SVS_ENABLE", 22)
+        physical_pin = _env_int("GPIO_PIN_SVS_ENABLE", 15)
+        self.gpio_pin: int = 22 if physical_pin == 15 else physical_pin
 
         self.freq_min: float = _env_float("SVS_FREQ_MIN", 140.0)
         self.freq_max: float = _env_float("SVS_FREQ_MAX", 170.0)

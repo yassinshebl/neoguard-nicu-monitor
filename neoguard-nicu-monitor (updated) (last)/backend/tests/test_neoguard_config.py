@@ -109,6 +109,8 @@ class TestNeoGuardConfigDefaults:
         assert cfg.GPIO_PIN_FAN == 17
         assert cfg.GPIO_PIN_HUMIDIFIER == 27
         assert cfg.GPIO_PIN_BUZZER == 23
+        assert cfg.GPIO_PIN_SVS_ENABLE == 15
+        assert cfg.GPIO_PIN_TERMINATION_ENABLE == 22
 
 
 class TestNeoGuardConfigValidation:

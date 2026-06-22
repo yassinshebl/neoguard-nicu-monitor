@@ -391,10 +391,10 @@ class NeoGuardConfig:
         default_factory=lambda: _env_int("GPIO_PIN_BUZZER", 26)
     )
     GPIO_PIN_SVS_ENABLE: int = field(
-        default_factory=lambda: _env_int("GPIO_PIN_SVS_ENABLE", 22)
+        default_factory=lambda: _env_int("GPIO_PIN_SVS_ENABLE", 15)
     )
     GPIO_PIN_TERMINATION_ENABLE: int = field(
-        default_factory=lambda: _env_int("GPIO_PIN_TERMINATION_ENABLE", 25)
+        default_factory=lambda: _env_int("GPIO_PIN_TERMINATION_ENABLE", 22)
     )
 
     # ------------------------------------------------------------------

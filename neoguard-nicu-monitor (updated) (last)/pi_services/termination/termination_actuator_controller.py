@@ -178,7 +178,8 @@ class TerminationActuatorController:
         self.amplitude: float = _env_float("TERMINATION_AMPLITUDE", 0.18)
         self.sample_rate: int = _env_int("TERMINATION_SAMPLE_RATE", 48000)
         self.ramp_ms: float = _env_float("TERMINATION_RAMP_MS", 100.0)
-        self.gpio_pin: int = _env_int("GPIO_PIN_TERMINATION_ENABLE", 25)
+        physical_pin = _env_int("GPIO_PIN_TERMINATION_ENABLE", 22)
+        self.gpio_pin: int = 25 if physical_pin == 22 else physical_pin
 
         self._running: bool = False
         self._thread: threading.Thread | None = None
