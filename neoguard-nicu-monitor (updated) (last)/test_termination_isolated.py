@@ -69,7 +69,7 @@ def main():
     os.close(fd)
     try:
         print("Generating 250Hz sine wave...")
-        generate_termination_wav(wav_path, freq_hz=250.0, amplitude=0.15, duration_sec=4.0)
+        generate_termination_wav(wav_path, freq_hz=250.0, amplitude=0.18, duration_sec=4.0)
         
         cmd = ["aplay", "-q", "-D", device, wav_path]
         print(f"Running command: {' '.join(cmd)}")
