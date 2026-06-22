@@ -180,6 +180,8 @@ class TerminationActuatorController:
         self.ramp_ms: float = _env_float("TERMINATION_RAMP_MS", 100.0)
         physical_pin = _env_int("GPIO_PIN_TERMINATION_ENABLE", 22)
         self.gpio_pin: int = 25 if physical_pin == 22 else physical_pin
+        svs_physical_pin = _env_int("GPIO_PIN_SVS_ENABLE", 15)
+        self.svs_gpio_pin: int = 22 if svs_physical_pin == 15 else svs_physical_pin
 
         self._running: bool = False
         self._thread: threading.Thread | None = None
@@ -287,18 +289,26 @@ class TerminationActuatorController:
                 wav_path, freq_hz, amplitude, duration_sec, self.sample_rate, self.ramp_ms
             )
 
-            # Enable the termination amplifier via GPIO
+            # Enable the termination amplifier via GPIO, and ensure SVS amplifiers are disabled
             try:
                 import RPi.GPIO as GPIO
                 try:
                     GPIO.setmode(GPIO.BCM)
                 except Exception:
                     pass
+                # Disable SVS
+                GPIO.setup(self.svs_gpio_pin, GPIO.OUT)
+                GPIO.output(self.svs_gpio_pin, GPIO.LOW)
+                
+                # Enable termination
                 GPIO.setup(self.gpio_pin, GPIO.OUT)
                 GPIO.output(self.gpio_pin, GPIO.HIGH)
-                logger.info(f"[TERMINATION] Enabled termination amplifier via GPIO {self.gpio_pin}")
+                logger.info(
+                    f"[TERMINATION] Enabled termination amplifier via GPIO {self.gpio_pin} "
+                    f"and forced SVS BCM {self.svs_gpio_pin} LOW"
+                )
             except Exception as e:
-                logger.error(f"[TERMINATION] Failed to set termination enable pin {self.gpio_pin} HIGH: {e}")
+                logger.error(f"[TERMINATION] Failed to set termination enable pin {self.gpio_pin} HIGH or SVS LOW: {e}")
 
             cmd = ["aplay", "-q", "-D", self.alsa_device, wav_path]
             logger.info(f"[TERMINATION] Playing: {' '.join(cmd)}")

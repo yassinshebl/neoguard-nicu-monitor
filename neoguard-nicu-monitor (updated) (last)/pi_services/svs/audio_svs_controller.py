@@ -101,6 +101,8 @@ class AudioSVSController:
         self.device_id: int = _env_int("SVS_AUDIO_DEVICE_ID", 1)
         physical_pin = _env_int("GPIO_PIN_SVS_ENABLE", 15)
         self.gpio_pin: int = 22 if physical_pin == 15 else physical_pin
+        term_physical_pin = _env_int("GPIO_PIN_TERMINATION_ENABLE", 22)
+        self.term_gpio_pin: int = 25 if term_physical_pin == 22 else term_physical_pin
 
         self.freq_min: float = _env_float("SVS_FREQ_MIN", 140.0)
         self.freq_max: float = _env_float("SVS_FREQ_MAX", 170.0)
@@ -129,18 +131,26 @@ class AudioSVSController:
             logger.info("[SVS-AUDIO] start_prevention() called but SVS_AUDIO_ENABLED=false — skipping.")
             return
 
-        # Enable the SVS amplifiers via GPIO
+        # Enable the SVS amplifiers via GPIO, and ensure termination amplifier is disabled
         try:
             import RPi.GPIO as GPIO
             try:
                 GPIO.setmode(GPIO.BCM)
             except Exception:
                 pass
+            # Disable termination
+            GPIO.setup(self.term_gpio_pin, GPIO.OUT)
+            GPIO.output(self.term_gpio_pin, GPIO.LOW)
+            
+            # Enable SVS
             GPIO.setup(self.gpio_pin, GPIO.OUT)
             GPIO.output(self.gpio_pin, GPIO.HIGH)
-            logger.info(f"[SVS-AUDIO] Enabled SVS amplifiers via GPIO {self.gpio_pin}")
+            logger.info(
+                f"[SVS-AUDIO] Enabled SVS amplifiers via GPIO {self.gpio_pin} "
+                f"and forced termination BCM {self.term_gpio_pin} LOW"
+            )
         except Exception as e:
-            logger.error(f"[SVS-AUDIO] Failed to set SVS enable pin {self.gpio_pin} HIGH: {e}")
+            logger.error(f"[SVS-AUDIO] Failed to set SVS enable pin {self.gpio_pin} HIGH or termination LOW: {e}")
 
         with self._lock:
             if self._running:
