@@ -49,9 +49,16 @@ class TestGetProfile:
         assert BENCH_23YO_SERVO.pause_confirmed_sec == CLINICAL_NEONATAL.pause_confirmed_sec
         assert BENCH_23YO_SERVO.pause_critical_sec == CLINICAL_NEONATAL.pause_critical_sec
 
-    def test_hr_spo2_thresholds_differ_across_profiles(self):
-        assert BENCH_23YO_SERVO.hr_severe_bradycardia != CLINICAL_NEONATAL.hr_severe_bradycardia
-        assert BENCH_23YO_SERVO.spo2_critical_desaturation != CLINICAL_NEONATAL.spo2_critical_desaturation
+    def test_thermal_thresholds_differ_across_profiles(self):
+        # Camera-only detection removed HR/SpO2 from profiles; thermal/humidity
+        # are now what distinguishes a bench rig (~23 °C) from a neonate (~36.5 °C).
+        assert BENCH_23YO_SERVO.target_air_temp_c != CLINICAL_NEONATAL.target_air_temp_c
+        assert BENCH_23YO_SERVO.humidity_low_threshold != CLINICAL_NEONATAL.humidity_low_threshold
+
+    def test_profiles_have_no_hr_spo2_thresholds(self):
+        # HR/SpO2 thresholds were removed — detection is camera/pause-only.
+        assert not hasattr(BENCH_23YO_SERVO, "hr_bradycardia")
+        assert not hasattr(BENCH_23YO_SERVO, "spo2_desaturation")
 
 
 class TestNeoGuardConfigIntegration:
@@ -93,10 +100,10 @@ class TestNeoGuardConfigIntegration:
 class TestDetectApneaLiveWithProfile:
     """Confirms the false-positive scenario this feature was built to fix."""
 
-    def test_adult_resting_hr_not_flagged_under_bench_profile(self):
-        """A healthy adult resting HR of 58bpm must NOT trigger critical_event
-        under bench_23yo_servo (severe bradycardia threshold is 40bpm there),
-        even though it would under clinical_neonatal (threshold 60bpm)."""
+    def test_hr_never_flags_under_any_profile_camera_only(self):
+        """CAMERA-ONLY: HR is not used for detection, so a low HR (58bpm) with no
+        breathing pause is no_apnea under BOTH profiles — the HR bradycardia
+        threshold difference between profiles no longer affects detection."""
         bench_result = detect_apnea_live(
             time_since_last_breath_sec=0.0, heart_rate=58.0, spo2=97.0,
             profile=BENCH_23YO_SERVO,
@@ -107,14 +114,15 @@ class TestDetectApneaLiveWithProfile:
             time_since_last_breath_sec=0.0, heart_rate=58.0, spo2=97.0,
             profile=CLINICAL_NEONATAL,
         )
-        assert clinical_result["detection_class"] == "critical_event"
+        assert clinical_result["detection_class"] == "no_apnea"
 
     def test_profile_name_tagged_on_result(self):
         result = detect_apnea_live(profile=BENCH_23YO_SERVO)
         assert result["threshold_profile"] == "bench_23yo_servo"
 
     def test_no_profile_uses_legacy_default(self):
-        """No profile passed -> legacy clinical-equivalent defaults (test stability)."""
+        """No profile passed -> profile tag falls back to clinical_neonatal.
+        CAMERA-ONLY: HR/SpO2 alone (no pause) never flag, so this is no_apnea."""
         result = detect_apnea_live(heart_rate=55.0, spo2=95.0)
-        assert result["detection_class"] == "critical_event"
+        assert result["detection_class"] == "no_apnea"
         assert result["threshold_profile"] == "clinical_neonatal"

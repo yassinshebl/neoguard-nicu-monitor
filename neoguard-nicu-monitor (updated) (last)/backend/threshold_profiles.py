@@ -4,19 +4,22 @@ NeoGuard Threshold Profiles — Central Threshold Resolver
 
 Defines exactly two threshold profiles and resolves which one is active
 (via THRESHOLD_PROFILE in backend/neoguard_config.py). Every module that
-needs an HR / SpO2 / apnea-pause / thermal / humidity threshold should read
-it from the active ThresholdProfile (cfg.active_profile) instead of
-hardcoding numbers — this is the single source of truth.
+needs an apnea-pause / thermal / humidity threshold should read it from the
+active ThresholdProfile (cfg.active_profile) instead of hardcoding numbers —
+this is the single source of truth.
+
+CAMERA-ONLY DETECTION: apnea detection now relies solely on camera-derived
+breathing pauses. HR/SpO2 (bradycardia/desaturation) thresholds have been
+removed from the profiles because nothing uses them anymore — detection no
+longer reads HR/SpO2.
 
 Profiles
 --------
 bench_23yo_servo (DEFAULT):
     Lab bench testing: a 23-year-old adult's PPG signal + a servo-actuated
-    mechanical breathing simulator. Adult resting HR/SpO2 are very different
-    from neonatal norms — using clinical_neonatal thresholds against an
-    adult signal causes constant false "bradycardia"/"desaturation" alarms
-    (e.g. a healthy adult resting HR of 55-65 bpm is NOT bradycardia, but it
-    IS below the neonatal bradycardia threshold of 100 bpm).
+    mechanical breathing simulator at room temperature. Profiles still differ
+    on THERMAL/HUMIDITY thresholds (a bench rig sits at ~23 °C room temp, a
+    neonate at ~36.5 °C), which is why both profiles are retained.
     NOT FOR CLINICAL DIAGNOSIS — bench/lab testing only.
 
 clinical_neonatal:
@@ -26,9 +29,9 @@ clinical_neonatal:
     the default during current lab testing.
 
 Apnea pause thresholds are kept identical across both profiles (a missed
-breath is a missed breath regardless of subject) — only HR/SpO2/thermal/
-humidity differ, since those depend on the subject's physiology /
-environment, not on the apnea-pause definition itself.
+breath is a missed breath regardless of subject) — only thermal/humidity
+differ, since those depend on the environment, not on the apnea-pause
+definition itself.
 """
 
 import logging
@@ -46,20 +49,11 @@ class ThresholdProfile:
     description: str
     clinical_grade: bool
 
-    # Apnea pause thresholds (seconds) — shared across profiles.
+    # Apnea pause thresholds (seconds) — shared across profiles. These are the
+    # ONLY apnea-detection thresholds: detection is camera/pause-only.
     pause_warning_sec: float
     pause_confirmed_sec: float
     pause_critical_sec: float
-
-    # Heart rate thresholds (bpm)
-    hr_bradycardia: float
-    hr_moderate_bradycardia: float
-    hr_severe_bradycardia: float
-
-    # SpO2 thresholds (%)
-    spo2_desaturation: float
-    spo2_high_desaturation: float
-    spo2_critical_desaturation: float
 
     # Thermal thresholds (deg C)
     target_air_temp_c: float
@@ -86,12 +80,6 @@ BENCH_23YO_SERVO = ThresholdProfile(
     pause_warning_sec=10.0,
     pause_confirmed_sec=20.0,
     pause_critical_sec=30.0,
-    hr_bradycardia=50.0,
-    hr_moderate_bradycardia=45.0,
-    hr_severe_bradycardia=40.0,
-    spo2_desaturation=92.0,
-    spo2_high_desaturation=90.0,
-    spo2_critical_desaturation=85.0,
     target_air_temp_c=23.0,
     heater_on_below_c=21.0,
     heater_off_above_c=25.0,
@@ -112,12 +100,6 @@ CLINICAL_NEONATAL = ThresholdProfile(
     pause_warning_sec=10.0,
     pause_confirmed_sec=20.0,
     pause_critical_sec=30.0,
-    hr_bradycardia=100.0,
-    hr_moderate_bradycardia=80.0,
-    hr_severe_bradycardia=60.0,
-    spo2_desaturation=88.0,
-    spo2_high_desaturation=85.0,
-    spo2_critical_desaturation=80.0,
     target_air_temp_c=36.5,
     heater_on_below_c=36.2,
     heater_off_above_c=36.7,

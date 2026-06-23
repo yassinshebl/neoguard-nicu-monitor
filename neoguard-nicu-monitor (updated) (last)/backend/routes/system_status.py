@@ -110,16 +110,9 @@ def get_system_status():
         "active_thresholds": {
             "clinical_grade": profile.clinical_grade,
             "description": profile.description,
-            "heart_rate": {
-                "bradycardia": profile.hr_bradycardia,
-                "moderate_bradycardia": profile.hr_moderate_bradycardia,
-                "severe_bradycardia": profile.hr_severe_bradycardia,
-            },
-            "spo2": {
-                "desaturation": profile.spo2_desaturation,
-                "high_desaturation": profile.spo2_high_desaturation,
-                "critical_desaturation": profile.spo2_critical_desaturation,
-            },
+            # Apnea detection is CAMERA-ONLY: breathing pause is the only
+            # apnea-detection threshold. HR/SpO2 are no longer used for
+            # detection and are intentionally not exposed here.
             "apnea_pause_sec": {
                 "warning": profile.pause_warning_sec,
                 "confirmed": profile.pause_confirmed_sec,

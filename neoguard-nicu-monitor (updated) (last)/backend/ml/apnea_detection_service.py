@@ -6,14 +6,18 @@ Implements the clinical threshold detection rules for real-time apnea
 event identification. This is SEPARATE from the ML-based apnea prediction
 service (apnea_service.py) which handles early warning via 7.5-min windows.
 
-Detection operates on 1-minute windows of live sensor data and classifies
-the infant's current state into 5 levels:
+CAMERA-ONLY DETECTION
+---------------------
+Detection relies SOLELY on the camera-derived breathing pause. PPG heart-rate
+and SpO₂ are NOT used to classify apnea (bradycardia / desaturation / ABH combo
+removed). HR/SpO₂ are still displayed and stored, just never drive detection.
 
-    1. critical_event  — Life-threatening (pause ≥30s, HR <60, SpO₂ <80)
-    2. apnea_event     — Confirmed apnea (pause ≥20s, or ABH combo)
+Detection classifies the infant's current state into 4 pause-based levels:
+
+    1. critical_event  — Breathing pause ≥30s
+    2. apnea_event     — Confirmed apnea (pause ≥20s)
     3. warning_pause   — Breathing pause ≥10s without apnea criteria
-    4. cardiorespiratory_warning — HR/SpO₂ abnormal without pause
-    5. no_apnea        — All readings within normal range
+    4. no_apnea        — Pause within normal range
 
 IMPORTANT — PROTOTYPE ONLY
 ---------------------------
@@ -34,10 +38,14 @@ logger = logging.getLogger(__name__)
 
 def _profile_kwargs(profile: Optional[ThresholdProfile]) -> Dict[str, float]:
     """
-    Build the apply_apnea_detection_rules() threshold kwargs from a
+    Build the apply_apnea_detection_rules() pause-threshold kwargs from a
     ThresholdProfile. Returns {} (i.e. use apply_apnea_detection_rules'
-    clinical_neonatal-equivalent defaults) when profile is None, so direct/
-    test callers that don't pass a profile keep their existing behaviour.
+    built-in pause defaults) when profile is None, so direct/test callers that
+    don't pass a profile keep their existing behaviour.
+
+    CAMERA-ONLY: only pause thresholds are forwarded. The profile's HR/SpO2
+    (bradycardia/desaturation) thresholds are intentionally NOT used — apnea
+    detection relies solely on camera-derived breathing pauses.
     """
     if profile is None:
         return {}
@@ -45,12 +53,6 @@ def _profile_kwargs(profile: Optional[ThresholdProfile]) -> Dict[str, float]:
         "pause_warning_sec": profile.pause_warning_sec,
         "pause_confirmed_sec": profile.pause_confirmed_sec,
         "pause_critical_sec": profile.pause_critical_sec,
-        "hr_bradycardia": profile.hr_bradycardia,
-        "hr_moderate_bradycardia": profile.hr_moderate_bradycardia,
-        "hr_severe_bradycardia": profile.hr_severe_bradycardia,
-        "spo2_desaturation": profile.spo2_desaturation,
-        "spo2_high_desaturation": profile.spo2_high_desaturation,
-        "spo2_critical_desaturation": profile.spo2_critical_desaturation,
     }
 
 
@@ -72,49 +74,35 @@ def apply_apnea_detection_rules(
     pause_warning_sec: float = 10.0,
     pause_confirmed_sec: float = 20.0,
     pause_critical_sec: float = 30.0,
-    hr_bradycardia: float = 100.0,
-    hr_moderate_bradycardia: float = 80.0,
-    hr_severe_bradycardia: float = 60.0,
-    spo2_desaturation: float = 88.0,
-    spo2_high_desaturation: float = 85.0,
-    spo2_critical_desaturation: float = 80.0,
 ) -> Dict[str, Any]:
     """
-    Apply the v3 rule-based threshold detection logic.
+    Apply the CAMERA-ONLY (pause-based) rule detection logic.
 
-    This function is the stateless core of the detection system.
-    It takes aggregated feature values from a 1-minute window and
-    returns a classification result with full clinical context.
+    This function is the stateless core of the detection system. Apnea is
+    classified SOLELY from the camera-derived breathing pause; PPG heart-rate
+    and SpO₂ readings are NOT used for classification (bradycardia,
+    desaturation and the short-pause ABH combo have been removed). HR/SpO₂ are
+    still accepted and surfaced in key_values for display/storage only.
 
-    The threshold keyword-only arguments default to the clinical_neonatal
-    profile values (backend/threshold_profiles.py) so existing callers that
-    don't pass a profile keep the exact same behaviour. Production call sites
-    (detect_apnea_live / detect_apnea_from_window) thread the ACTIVE profile's
-    thresholds through instead of relying on these defaults — see their
-    `profile` parameter.
+    Classification (pause only):
+        critical_event  — pause ≥ pause_critical_sec  (default 30s)
+        apnea_event     — pause ≥ pause_confirmed_sec (default 20s)
+        warning_pause   — pause ≥ pause_warning_sec   (default 10s)
+        no_apnea        — otherwise
 
     Args:
         max_pause_sec: Longest breathing pause in the window (seconds).
-        min_hr: Minimum heart rate in the window (bpm). None if unavailable.
-        brady_min_hr: Minimum HR during bradycardia episodes. May be lower
-                      than min_hr. None if unavailable.
-        min_spo2: Minimum SpO₂ in the window (%). None if unavailable.
-        mean_rr: Mean respiratory rate. Contextual, not used in rules.
-        min_rr: Min respiratory rate. Contextual.
-        max_rr: Max respiratory rate. Contextual.
-        mean_hr: Mean heart rate. Contextual.
-        mean_spo2: Mean SpO₂. Contextual.
+        min_hr / brady_min_hr / min_spo2 / mean_rr / min_rr / max_rr /
+        mean_hr / mean_spo2: Contextual vitals, surfaced in key_values for
+            display/storage only — NOT used in classification.
         pause_warning_sec / pause_confirmed_sec / pause_critical_sec: Apnea
             pause thresholds (seconds) — see ThresholdProfile.
-        hr_bradycardia / hr_moderate_bradycardia / hr_severe_bradycardia:
-            Heart rate thresholds (bpm) — see ThresholdProfile.
-        spo2_desaturation / spo2_high_desaturation / spo2_critical_desaturation:
-            SpO2 thresholds (%) — see ThresholdProfile.
 
     Returns:
         Detection result dictionary matching the documented output format.
     """
-    # Effective HR for bradycardia checks — use lowest available
+    # Effective HR is kept for display/storage in key_values only (lowest
+    # available of min_hr / brady_min_hr). It does NOT affect classification.
     effective_hr = None
     if min_hr is not None and brady_min_hr is not None:
         effective_hr = min(min_hr, brady_min_hr)
@@ -123,30 +111,16 @@ def apply_apnea_detection_rules(
     elif brady_min_hr is not None:
         effective_hr = brady_min_hr
 
-    # --- Threshold flags ---
+    # --- Pause threshold flags (camera only) ---
     t_warning_pause = max_pause_sec >= pause_warning_sec
     t_confirmed_apnea = max_pause_sec >= pause_confirmed_sec
     t_critical_long_pause = max_pause_sec >= pause_critical_sec
 
-    t_bradycardia = effective_hr is not None and effective_hr < hr_bradycardia
-    t_moderate_bradycardia = effective_hr is not None and effective_hr < hr_moderate_bradycardia
-    t_severe_bradycardia = effective_hr is not None and effective_hr < hr_severe_bradycardia
-
-    t_desaturation = min_spo2 is not None and min_spo2 < spo2_desaturation
-    t_high_desaturation = min_spo2 is not None and min_spo2 < spo2_high_desaturation
-    t_critical_desaturation = min_spo2 is not None and min_spo2 < spo2_critical_desaturation
-
-    t_short_pause_abh = (
-        pause_warning_sec <= max_pause_sec < pause_confirmed_sec
-        and (t_bradycardia or t_desaturation)
-    )
-
-    # --- Classification (Step 1 → Step 5 priority) ---
+    # --- Classification (pause-only priority) ---
     reasons: List[str] = []
-    warning_type: List[str] = []
 
-    # Step 1: Critical event (highest priority)
-    is_critical = t_critical_long_pause or t_severe_bradycardia or t_critical_desaturation
+    # Step 1: Critical event (longest pause)
+    is_critical = t_critical_long_pause
 
     if is_critical:
         detection_class = "critical_event"
@@ -154,42 +128,20 @@ def apply_apnea_detection_rules(
         recommended_action = "CRITICAL ALERT: Immediate clinical response required."
         requires_recheck = True
         recheck_recommended_after_sec = 10
-
-        if t_critical_long_pause:
-            reasons.append(
-                f"Critical long pause: pause {max_pause_sec:.0f} sec (>={pause_critical_sec:.0f} sec)"
-            )
-        if t_severe_bradycardia:
-            reasons.append(
-                f"Critical bradycardia: HR {effective_hr:.0f} bpm (<{hr_severe_bradycardia:.0f} bpm)"
-            )
-        if t_critical_desaturation:
-            reasons.append(
-                f"Critical desaturation: SpO₂ {min_spo2:.0f}% (<{spo2_critical_desaturation:.0f}%)"
-            )
+        reasons.append(
+            f"Critical long pause: pause {max_pause_sec:.0f} sec (>={pause_critical_sec:.0f} sec)"
+        )
 
     # Step 2: Apnea event
-    elif t_confirmed_apnea or t_short_pause_abh:
+    elif t_confirmed_apnea:
         detection_class = "apnea_event"
         severity = "High"
         recommended_action = "Trigger apnea alert/action and recheck after intervention."
         requires_recheck = True
         recheck_recommended_after_sec = 10
-
-        if t_confirmed_apnea:
-            reasons.append(
-                f"Confirmed apnea: breathing pause {max_pause_sec:.0f} sec (>={pause_confirmed_sec:.0f} sec)"
-            )
-        elif t_short_pause_abh:
-            abh_triggers = []
-            if t_bradycardia:
-                abh_triggers.append(f"HR {effective_hr:.0f} bpm (<{hr_bradycardia:.0f} bpm)")
-            if t_desaturation:
-                abh_triggers.append(f"SpO₂ {min_spo2:.0f}% (<{spo2_desaturation:.0f}%)")
-            reasons.append(
-                f"Short pause ABH detected: pause {max_pause_sec:.0f} sec "
-                f"with {' and '.join(abh_triggers)}"
-            )
+        reasons.append(
+            f"Confirmed apnea: breathing pause {max_pause_sec:.0f} sec (>={pause_confirmed_sec:.0f} sec)"
+        )
 
     # Step 3: Warning pause
     elif t_warning_pause:
@@ -204,24 +156,7 @@ def apply_apnea_detection_rules(
             f"Warning pause detected: pause {max_pause_sec:.0f} sec (>={pause_warning_sec:.0f} sec)"
         )
 
-    # Step 4: Cardiorespiratory warning
-    elif t_bradycardia or t_desaturation:
-        detection_class = "cardiorespiratory_warning"
-        severity = "Warning"
-        recommended_action = (
-            "Cardiorespiratory warning detected. Review HR/SpO₂ and continue close monitoring."
-        )
-        requires_recheck = True
-        recheck_recommended_after_sec = 15
-
-        if t_bradycardia:
-            warning_type.append("bradycardia")
-            reasons.append(f"Bradycardia warning: HR {effective_hr:.0f} bpm (<{hr_bradycardia:.0f} bpm)")
-        if t_desaturation:
-            warning_type.append("desaturation")
-            reasons.append(f"Desaturation warning: SpO₂ {min_spo2:.0f}% (<{spo2_desaturation:.0f}%)")
-
-    # Step 5: No apnea
+    # Step 4: No apnea
     else:
         detection_class = "no_apnea"
         severity = "Normal"
@@ -230,7 +165,7 @@ def apply_apnea_detection_rules(
         recheck_recommended_after_sec = None
 
     # --- Build output ---
-    confirmed_apnea = is_critical or t_confirmed_apnea or t_short_pause_abh
+    confirmed_apnea = is_critical or t_confirmed_apnea
     rescue_action_requested = detection_class in ("critical_event", "apnea_event")
     is_actionable = detection_class != "no_apnea"
 
@@ -242,23 +177,19 @@ def apply_apnea_detection_rules(
         "critical_event": is_critical,
         "rescue_action_requested": rescue_action_requested,
         "is_actionable": is_actionable,
-        "cardiorespiratory_warning": detection_class == "cardiorespiratory_warning",
-        "warning_type": warning_type,
+        # Camera-only: cardiorespiratory (HR/SpO₂) warnings are no longer
+        # produced. Keys kept (always False/empty) for output-schema stability.
+        "cardiorespiratory_warning": False,
+        "warning_type": [],
         "reasons": reasons,
         "thresholds_triggered": {
             "warning_pause": t_warning_pause,
             "confirmed_apnea": t_confirmed_apnea,
-            "short_pause_abh": t_short_pause_abh,
-            "bradycardia": t_bradycardia,
-            "moderate_bradycardia": t_moderate_bradycardia,
-            "severe_bradycardia": t_severe_bradycardia,
-            "desaturation": t_desaturation,
-            "high_desaturation": t_high_desaturation,
-            "critical_desaturation": t_critical_desaturation,
             "critical_long_pause": t_critical_long_pause,
         },
         "key_values": {
             "max_pause_sec": max_pause_sec,
+            # HR/SpO₂ kept for display/storage only — not used in detection.
             "min_hr": effective_hr,
             "brady_min_hr": brady_min_hr,
             "min_spo2": min_spo2,
@@ -400,8 +331,9 @@ def detect_apnea_from_window(
       - sensor_data / physiological_vitals (HR, SpO2, temp)
 
     Camera data is the authoritative source for pause/respiration features.
-    If camera data is absent, the result includes a warning and detection
-    accuracy is limited to HR/SpO2 based rules only.
+    Detection is CAMERA-ONLY: HR/SpO2 are not used to classify apnea. If camera
+    data is absent, no pauses can be measured and detection cannot run, so the
+    result is no_apnea with a warning.
 
     Args:
         patient_id: The patient identifier.
@@ -474,8 +406,10 @@ def detect_apnea_from_window(
 
         if not camera_data_available:
             result["warnings"] = result.get("warnings", []) + [
-                "camera_respiration_missing: Pause-based detection unavailable. "
-                "Only HR/SpO2 rules are active. Ensure camera_respiration_service is running."
+                "camera_respiration_missing: Camera is the only detection source. "
+                "Without it no breathing pauses can be measured and apnea detection "
+                "cannot run (result is no_apnea). Ensure camera_respiration_service "
+                "is running."
             ]
 
         return result

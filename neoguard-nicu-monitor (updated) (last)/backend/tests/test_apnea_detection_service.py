@@ -27,31 +27,35 @@ class TestApneaDetectionRules:
         result = apply_apnea_detection_rules(max_pause_sec=5.0)
         assert result["detection_class"] == "no_apnea"
 
-    # ----- Step 4: cardiorespiratory_warning -----
-    def test_cr_warning_bradycardia_only(self):
+    # ----- CAMERA-ONLY: HR/SpO2 alone never trigger detection -----
+    def test_bradycardia_only_ignored(self):
+        """Low HR with no pause is ignored — detection is camera-only."""
         result = apply_apnea_detection_rules(
             max_pause_sec=0.0, min_hr=90.0, min_spo2=95.0
         )
-        assert result["detection_class"] == "cardiorespiratory_warning"
-        assert result["severity"] == "Warning"
-        assert "bradycardia" in result["warning_type"]
+        assert result["detection_class"] == "no_apnea"
+        assert result["cardiorespiratory_warning"] is False
+        assert result["warning_type"] == []
         assert result["confirmed_apnea"] is False
 
-    def test_cr_warning_desaturation_only(self):
+    def test_desaturation_only_ignored(self):
+        """Low SpO2 with no pause is ignored — detection is camera-only."""
         result = apply_apnea_detection_rules(
             max_pause_sec=0.0, min_hr=120.0, min_spo2=85.0
         )
-        assert result["detection_class"] == "cardiorespiratory_warning"
-        assert "desaturation" in result["warning_type"]
+        assert result["detection_class"] == "no_apnea"
+        assert result["cardiorespiratory_warning"] is False
 
-    def test_cr_warning_both_hr_and_spo2(self):
+    def test_low_hr_and_spo2_ignored(self):
+        """Both HR and SpO2 abnormal but no pause → still no_apnea."""
         result = apply_apnea_detection_rules(
             max_pause_sec=0.0, min_hr=90.0, min_spo2=85.0
         )
-        assert result["detection_class"] == "cardiorespiratory_warning"
-        assert "bradycardia" in result["warning_type"]
-        assert "desaturation" in result["warning_type"]
-        assert len(result["reasons"]) == 2
+        assert result["detection_class"] == "no_apnea"
+        assert result["cardiorespiratory_warning"] is False
+        # HR/SpO2 still surfaced for display/storage.
+        assert result["key_values"]["min_hr"] == 90.0
+        assert result["key_values"]["min_spo2"] == 85.0
 
     # ----- Step 3: warning_pause -----
     def test_warning_pause_10s(self):
@@ -85,30 +89,27 @@ class TestApneaDetectionRules:
         )
         assert result["detection_class"] == "apnea_event"
 
-    def test_apnea_event_short_pause_abh_brady(self):
-        """10-20s pause + bradycardia = ABH apnea event."""
+    def test_short_pause_with_brady_is_warning_only(self):
+        """CAMERA-ONLY: 10-20s pause + bradycardia → warning_pause (no ABH)."""
         result = apply_apnea_detection_rules(
             max_pause_sec=15.0, min_hr=92.0, min_spo2=95.0
         )
-        assert result["detection_class"] == "apnea_event"
-        assert result["thresholds_triggered"]["short_pause_abh"] is True
-        assert "ABH" in result["reasons"][0]
+        assert result["detection_class"] == "warning_pause"
+        assert "short_pause_abh" not in result["thresholds_triggered"]
 
-    def test_apnea_event_short_pause_abh_desat(self):
-        """10-20s pause + desaturation = ABH apnea event."""
+    def test_short_pause_with_desat_is_warning_only(self):
+        """CAMERA-ONLY: 10-20s pause + desaturation → warning_pause (no ABH)."""
         result = apply_apnea_detection_rules(
             max_pause_sec=12.0, min_hr=120.0, min_spo2=85.0
         )
-        assert result["detection_class"] == "apnea_event"
-        assert result["thresholds_triggered"]["short_pause_abh"] is True
+        assert result["detection_class"] == "warning_pause"
 
-    def test_apnea_event_short_pause_abh_both(self):
-        """10-20s pause + both brady and desat = ABH."""
+    def test_short_pause_with_both_is_warning_only(self):
+        """CAMERA-ONLY: 10-20s pause + brady + desat → warning_pause."""
         result = apply_apnea_detection_rules(
             max_pause_sec=14.0, min_hr=90.0, min_spo2=86.0
         )
-        assert result["detection_class"] == "apnea_event"
-        assert "and" in result["reasons"][0]
+        assert result["detection_class"] == "warning_pause"
 
     # ----- Step 1: critical_event -----
     def test_critical_long_pause_30s(self):
@@ -121,35 +122,35 @@ class TestApneaDetectionRules:
         assert result["confirmed_apnea"] is True
         assert result["thresholds_triggered"]["critical_long_pause"] is True
 
-    def test_critical_severe_bradycardia(self):
+    def test_severe_bradycardia_ignored(self):
+        """CAMERA-ONLY: severe bradycardia with no pause → no_apnea."""
         result = apply_apnea_detection_rules(
             max_pause_sec=0.0, min_hr=55.0, min_spo2=95.0
         )
-        assert result["detection_class"] == "critical_event"
-        assert result["thresholds_triggered"]["severe_bradycardia"] is True
+        assert result["detection_class"] == "no_apnea"
 
-    def test_critical_desaturation(self):
+    def test_critical_desaturation_ignored(self):
+        """CAMERA-ONLY: critical desaturation with no pause → no_apnea."""
         result = apply_apnea_detection_rules(
             max_pause_sec=0.0, min_hr=120.0, min_spo2=78.0
         )
-        assert result["detection_class"] == "critical_event"
-        assert result["thresholds_triggered"]["critical_desaturation"] is True
+        assert result["detection_class"] == "no_apnea"
 
-    def test_critical_multiple_triggers(self):
-        """Multiple critical triggers at once."""
+    def test_critical_long_pause_only_reason(self):
+        """CAMERA-ONLY: critical is driven solely by the pause (one reason)."""
         result = apply_apnea_detection_rules(
             max_pause_sec=35.0, min_hr=50.0, min_spo2=75.0
         )
         assert result["detection_class"] == "critical_event"
-        assert len(result["reasons"]) == 3
+        assert len(result["reasons"]) == 1
 
-    # ----- Priority Order -----
-    def test_critical_overrides_apnea(self):
-        """HR < 60 triggers critical even if pause is only 22s (apnea level)."""
+    # ----- Priority Order (pause only) -----
+    def test_pause_22s_is_apnea_not_critical(self):
+        """CAMERA-ONLY: 22s pause → apnea_event; low HR no longer escalates."""
         result = apply_apnea_detection_rules(
             max_pause_sec=22.0, min_hr=55.0, min_spo2=90.0
         )
-        assert result["detection_class"] == "critical_event"
+        assert result["detection_class"] == "apnea_event"
 
     def test_apnea_overrides_warning_pause(self):
         """20s pause triggers apnea, not just warning."""
@@ -166,22 +167,24 @@ class TestApneaDetectionRules:
         assert result["detection_class"] == "apnea_event"
 
     def test_missing_spo2(self):
+        """CAMERA-ONLY: short pause + low HR + missing SpO2 → no_apnea."""
         result = apply_apnea_detection_rules(
             max_pause_sec=5.0, min_hr=55.0, min_spo2=None
         )
-        assert result["detection_class"] == "critical_event"
+        assert result["detection_class"] == "no_apnea"
 
     def test_all_missing(self):
         result = apply_apnea_detection_rules()
         assert result["detection_class"] == "no_apnea"
 
-    # ----- brady_min_hr vs min_hr -----
-    def test_brady_min_hr_lower(self):
-        """brady_min_hr < min_hr — should use the lower value."""
+    # ----- brady_min_hr is contextual only (display/storage) -----
+    def test_brady_min_hr_ignored_in_detection(self):
+        """CAMERA-ONLY: brady_min_hr no longer escalates; kept in key_values."""
         result = apply_apnea_detection_rules(
             max_pause_sec=0.0, min_hr=105.0, brady_min_hr=58.0
         )
-        assert result["detection_class"] == "critical_event"
+        assert result["detection_class"] == "no_apnea"
+        assert result["key_values"]["brady_min_hr"] == 58.0
 
     # ----- Output Structure -----
     def test_output_has_all_keys(self):
@@ -231,10 +234,14 @@ class TestDetectApneaLive:
         assert result["detection_method"] == "rule_based_live"
         assert "timestamp" in result
 
-    def test_live_with_vitals(self):
+    def test_live_with_vitals_only_is_no_apnea(self):
+        """CAMERA-ONLY: abnormal HR/SpO2 with no pause → no_apnea."""
         result = detect_apnea_live(
             time_since_last_breath_sec=0.0,
             heart_rate=55.0,
             spo2=78.0,
         )
-        assert result["detection_class"] == "critical_event"
+        assert result["detection_class"] == "no_apnea"
+        # HR/SpO2 still surfaced for display.
+        assert result["key_values"]["min_hr"] == 55.0
+        assert result["key_values"]["min_spo2"] == 78.0

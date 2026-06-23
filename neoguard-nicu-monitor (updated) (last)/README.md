@@ -6,7 +6,7 @@ Welcome to **NeoGuard**, an integrated physical neonatal ICU patient telemetry m
 
 ## Key System Features
 
-- **Rule-Based Apnea Detection (v3)**: Real-time classification of breathing patterns into 5 severity levels: `no_apnea`, `warning_pause`, `cardiorespiratory_warning`, `apnea_event`, and `critical_event`. Outputs `rescue_action_requested` to trigger physical rescue vibration, `is_actionable` for dashboard alerts, and `data_quality` metrics.
+- **Rule-Based Apnea Detection (camera-only)**: Real-time classification from the camera-derived breathing pause into 4 severity levels: `no_apnea`, `warning_pause` (pause ≥10s), `apnea_event` (≥20s), and `critical_event` (≥30s). Detection relies **solely on the camera** — PPG heart-rate/SpO₂ are still displayed and stored but are **not** used to classify apnea (bradycardia/desaturation and the short-pause ABH combo were removed). Outputs `rescue_action_requested` to trigger physical rescue vibration, `is_actionable` for dashboard alerts, and `data_quality` metrics.
 - **ML Apnea Prediction (Random Forest)**: Runs every 60 seconds on a 7.5-minute feature window. Predicts future apnea risk (`Low`/`Medium`/`High`) and triggers preventive SVS mattress vibration when elevated.
 - **ML Sepsis Prediction (Ridge Regression)**: Runs every 300 seconds on a 6-hour feature window. Outputs physiological deterioration percentage, risk level (`Low`/`Moderate`/`High`/`Critical`), and clinical recommendations.
 - **SVS Prevention Vibration State Machine**: When ML predicts medium/high apnea risk, starts a 10-minute SVS session on 4 mattress LRA actuators (stochastic ON/OFF pattern via I2S audio). Includes 5-minute cooldown. Does NOT restart on repeated predictions.

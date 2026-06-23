@@ -2,10 +2,13 @@
 NeoGuard Real-Time Breathing Monitor & Confirmed Apnea Detector
 ==============================================================
 
-Implements rule-based active event detection (v3 rules) using a rolling
-window of clinical data. It handles motion artifacts caused by the bed
-vibrator to prevent false positive apnea alarms, while still validating
-PPG heart rate and SpO2 vitals.
+Implements rule-based active event detection using a rolling window of
+camera-derived breathing data. It handles motion artifacts caused by the bed
+vibrator to prevent false positive apnea alarms.
+
+CAMERA-ONLY: apnea is classified solely from the breathing pause. PPG heart
+rate and SpO2 are tracked for display/storage but are NOT used to classify
+apnea (bradycardia / desaturation / ABH rules removed).
 """
 
 import logging
@@ -91,33 +94,26 @@ class BreathingMonitor:
         all_pauses = reliable_pauses + [current_pause]
         max_pause_sec = max(all_pauses) if all_pauses else 0.0
 
+        # HR/SpO2 are tracked for display/storage only — CAMERA-ONLY detection
+        # does NOT use them to classify apnea.
         hrs = [s["heart_rate"] for s in self._buffer if s["heart_rate"] is not None]
         sp_v = [s["spo2"] for s in self._buffer if s["spo2"] is not None]
 
         min_hr = min(hrs) if hrs else None
         min_spo2 = min(sp_v) if sp_v else None
 
-        # Clinical rules
+        # Clinical rules — CAMERA-ONLY (pause based). Bradycardia/desaturation
+        # and the short-pause ABH combo have been removed; apnea is classified
+        # solely from the breathing pause.
         t_warning_pause = max_pause_sec >= 10
         t_confirmed_apnea = max_pause_sec >= 20
         t_critical_long_pause = max_pause_sec >= 30
 
-        t_bradycardia = min_hr is not None and min_hr < 100
-        t_moderate_bradycardia = min_hr is not None and min_hr < 80
-        t_severe_bradycardia = min_hr is not None and min_hr < 60
-
-        t_desaturation = min_spo2 is not None and min_spo2 < 88
-        t_high_desaturation = min_spo2 is not None and min_spo2 < 85
-        t_critical_desaturation = min_spo2 is not None and min_spo2 < 80
-
-        t_short_pause_abh = 10 <= max_pause_sec < 20 and (t_bradycardia or t_desaturation)
-
-        # Classification logic (Step 1 -> Step 5 priority)
+        # Classification logic (pause-only priority)
         reasons: List[str] = []
-        warning_type: List[str] = []
 
-        is_critical = t_critical_long_pause or t_severe_bradycardia or t_critical_desaturation
-        is_apnea = t_confirmed_apnea or t_short_pause_abh
+        is_critical = t_critical_long_pause
+        is_apnea = t_confirmed_apnea
 
         if is_critical:
             detection_class = "critical_event"
@@ -125,13 +121,7 @@ class BreathingMonitor:
             recommended_action = "CRITICAL ALERT: Immediate clinical response required."
             requires_recheck = True
             recheck_recommended_after_sec = 10
-
-            if t_critical_long_pause:
-                reasons.append(f"Critical long pause: pause {max_pause_sec:.1f} sec (>=30 sec)")
-            if t_severe_bradycardia:
-                reasons.append(f"Critical bradycardia: HR {min_hr:.1f} bpm (<60 bpm)")
-            if t_critical_desaturation:
-                reasons.append(f"Critical desaturation: SpO2 {min_spo2:.1f}% (<80%)")
+            reasons.append(f"Critical long pause: pause {max_pause_sec:.1f} sec (>=30 sec)")
 
         elif is_apnea:
             detection_class = "apnea_event"
@@ -139,18 +129,7 @@ class BreathingMonitor:
             recommended_action = "Trigger apnea alert/action and recheck after intervention."
             requires_recheck = True
             recheck_recommended_after_sec = 10
-
-            if t_confirmed_apnea:
-                reasons.append(f"Confirmed apnea: breathing pause {max_pause_sec:.1f} sec (>=20 sec)")
-            elif t_short_pause_abh:
-                abh_triggers = []
-                if t_bradycardia:
-                    abh_triggers.append(f"HR {min_hr:.1f} bpm (<100 bpm)")
-                if t_desaturation:
-                    abh_triggers.append(f"SpO2 {min_spo2:.1f}% (<88%)")
-                reasons.append(
-                    f"Short pause ABH detected: pause {max_pause_sec:.1f} sec with {' and '.join(abh_triggers)}"
-                )
+            reasons.append(f"Confirmed apnea: breathing pause {max_pause_sec:.1f} sec (>=20 sec)")
 
         elif t_warning_pause:
             detection_class = "warning_pause"
@@ -161,22 +140,6 @@ class BreathingMonitor:
             requires_recheck = True
             recheck_recommended_after_sec = 15
             reasons.append(f"Warning pause detected: pause {max_pause_sec:.1f} sec (>=10 sec)")
-
-        elif t_bradycardia or t_desaturation:
-            detection_class = "cardiorespiratory_warning"
-            severity = "Warning"
-            recommended_action = (
-                "Cardiorespiratory warning detected. Review HR/SpO2 and continue close monitoring."
-            )
-            requires_recheck = True
-            recheck_recommended_after_sec = 15
-
-            if t_bradycardia:
-                warning_type.append("bradycardia")
-                reasons.append(f"Bradycardia warning: HR {min_hr:.1f} bpm (<100 bpm)")
-            if t_desaturation:
-                warning_type.append("desaturation")
-                reasons.append(f"Desaturation warning: SpO2 {min_spo2:.1f}% (<88%)")
 
         else:
             detection_class = "no_apnea"
@@ -195,19 +158,13 @@ class BreathingMonitor:
             "warning_pause": t_warning_pause,
             "confirmed_apnea": confirmed_apnea_bool,
             "critical_event": is_critical,
-            "cardiorespiratory_warning": detection_class == "cardiorespiratory_warning",
-            "warning_type": warning_type,
+            # Camera-only: HR/SpO2 cardiorespiratory warnings are not produced.
+            "cardiorespiratory_warning": False,
+            "warning_type": [],
             "reasons": reasons,
             "thresholds_triggered": {
                 "warning_pause": t_warning_pause,
                 "confirmed_apnea": t_confirmed_apnea,
-                "short_pause_abh": t_short_pause_abh,
-                "bradycardia": t_bradycardia,
-                "moderate_bradycardia": t_moderate_bradycardia,
-                "severe_bradycardia": t_severe_bradycardia,
-                "desaturation": t_desaturation,
-                "high_desaturation": t_high_desaturation,
-                "critical_desaturation": t_critical_desaturation,
                 "critical_long_pause": t_critical_long_pause,
             },
             "key_values": {

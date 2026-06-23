@@ -134,16 +134,22 @@ The backend InfluxDB client (`influx_client.py`) queries both simulator and Pi h
 | **Risk Thresholds** | `≥80%` = Critical, `≥60%` = High, `≥30%` = Moderate, `<30%` = Low |
 | **Action** | Advisory only — no physical actuator |
 
-### 3.3 Apnea Detection Rules Engine (v3)
+### 3.3 Apnea Detection Rules Engine (camera-only)
 
 | Property | Value |
 |:---------|:------|
-| **Algorithm** | Stateless threshold rules (5 priority levels) |
+| **Algorithm** | Stateless pause-threshold rules (4 priority levels) |
 | **Run Frequency** | Every system loop tick (3 seconds) |
-| **Input** | Live pause duration, HR, SpO₂, RR statistics |
+| **Input** | Camera-derived breathing pause **only**. HR/SpO₂/RR are stored/displayed but NOT used for detection |
 | **Output** | `detection_class`, `rescue_action_requested`, `is_actionable`, `data_quality`, clinical reasons |
-| **Priority** | 1: `critical_event` → 2: `apnea_event` → 3: `warning_pause` → 4: `cardiorespiratory_warning` → 5: `no_apnea` |
+| **Priority** | 1: `critical_event` (≥30s) → 2: `apnea_event` (≥20s) → 3: `warning_pause` (≥10s) → 4: `no_apnea` |
 | **Action** | `critical_event`/`apnea_event` → triggers rescue vibration |
+
+> **CAMERA-ONLY:** bradycardia / desaturation / short-pause ABH rules and the
+> `cardiorespiratory_warning` class were removed — apnea is classified solely
+> from the camera breathing pause. This applies to both the detection service
+> and the breathing monitor. The ML apnea *prediction* model (§3.1) is
+> unchanged (it is trained on PPG features).
 
 ---
 

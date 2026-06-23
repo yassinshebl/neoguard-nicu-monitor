@@ -72,27 +72,22 @@ def test_confirmed_apnea_long_pause():
     assert any("Confirmed apnea" in r for r in status["reasons"])
 
 
-def test_short_pause_abh():
-    """Test 4: Pause of 15s with HR 95 bpm yields apnea_event (ABH)."""
+def test_short_pause_is_warning_only_camera_only():
+    """Test 4: CAMERA-ONLY — 15s pause stays warning_pause regardless of HR/SpO2."""
     cfg = make_config()
     monitor = BreathingMonitor(cfg)
 
-    # 1. Test short pause + bradycardia (< 100)
+    # Short pause + bradycardia → warning_pause (no ABH escalation)
     status_hr = monitor.process_sample(0.0, 15.0, 95.0, 95.0, False)
-    assert status_hr["detection_class"] == "apnea_event"
-    assert status_hr["severity"] == "High"
-    assert status_hr["confirmed_apnea"] is True
-    assert status_hr["thresholds_triggered"]["short_pause_abh"] is True
-    assert any("Short pause ABH detected" in r for r in status_hr["reasons"])
+    assert status_hr["detection_class"] == "warning_pause"
+    assert status_hr["confirmed_apnea"] is False
+    assert "short_pause_abh" not in status_hr["thresholds_triggered"]
 
-    # 2. Test short pause + desaturation (< 88)
+    # Short pause + desaturation → still warning_pause
     monitor_sp = BreathingMonitor(cfg)
     status_sp = monitor_sp.process_sample(0.0, 15.0, 130.0, 86.0, False)
-    assert status_sp["detection_class"] == "apnea_event"
-    assert status_sp["severity"] == "High"
-    assert status_sp["confirmed_apnea"] is True
-    assert status_sp["thresholds_triggered"]["short_pause_abh"] is True
-    assert any("Short pause ABH detected" in r for r in status_sp["reasons"])
+    assert status_sp["detection_class"] == "warning_pause"
+    assert status_sp["confirmed_apnea"] is False
 
 
 def test_critical_long_pause():
@@ -108,39 +103,34 @@ def test_critical_long_pause():
     assert any("Critical long pause" in r for r in status["reasons"])
 
 
-def test_critical_bradycardia_desaturation():
-    """Test 6: HR < 60 bpm or SpO2 < 80% yields critical_event."""
+def test_critical_bradycardia_desaturation_ignored():
+    """Test 6: CAMERA-ONLY — HR<60 / SpO2<80 with a small pause → no_apnea."""
     cfg = make_config()
 
-    # HR < 60 critical
+    # HR < 60 with tiny pause → ignored (no pause-based trigger)
     monitor_hr = BreathingMonitor(cfg)
     status_hr = monitor_hr.process_sample(0.0, 2.0, 58.0, 95.0, False)
-    assert status_hr["detection_class"] == "critical_event"
-    assert status_hr["severity"] == "Critical"
-    assert status_hr["confirmed_apnea"] is True
-    assert status_hr["thresholds_triggered"]["severe_bradycardia"] is True
+    assert status_hr["detection_class"] == "no_apnea"
+    assert status_hr["confirmed_apnea"] is False
+    # HR still surfaced for display.
+    assert status_hr["key_values"]["min_hr"] == 58.0
 
-    # SpO2 < 80 critical
+    # SpO2 < 80 with tiny pause → ignored
     monitor_sp = BreathingMonitor(cfg)
     status_sp = monitor_sp.process_sample(0.0, 2.0, 120.0, 78.0, False)
-    assert status_sp["detection_class"] == "critical_event"
-    assert status_sp["severity"] == "Critical"
-    assert status_sp["confirmed_apnea"] is True
-    assert status_sp["thresholds_triggered"]["critical_desaturation"] is True
+    assert status_sp["detection_class"] == "no_apnea"
+    assert status_sp["confirmed_apnea"] is False
 
 
-def test_cardiorespiratory_warning():
-    """Test 7: HR 90 bpm without pause yields cardiorespiratory_warning."""
+def test_low_hr_without_pause_is_no_apnea():
+    """Test 7: CAMERA-ONLY — HR 90 bpm without a pause → no_apnea."""
     cfg = make_config()
     monitor = BreathingMonitor(cfg)
 
-    # Moderate bradycardia but no pause
     status = monitor.process_sample(0.0, 1.5, 90.0, 95.0, False)
-    assert status["detection_class"] == "cardiorespiratory_warning"
-    assert status["severity"] == "Warning"
+    assert status["detection_class"] == "no_apnea"
     assert status["confirmed_apnea"] is False
-    assert status["cardiorespiratory_warning"] is True
-    assert any("Bradycardia warning" in r for r in status["reasons"])
+    assert status["cardiorespiratory_warning"] is False
 
 
 def test_motion_artifact_rejection():
@@ -191,16 +181,18 @@ def test_motion_artifact_rejection():
     assert status_stable["key_values"]["max_pause_sec"] == 25.0
     assert status_stable["detection_class"] == "apnea_event"
 
-    # 4. Critical drop is STILL caught during vibration
+    # 4. CAMERA-ONLY: during vibration the pause is overridden to 0 and HR/SpO2
+    # are not used for detection, so a critical HR drop no longer triggers an
+    # event from the breathing monitor (pause is the only detection signal).
     monitor_critical = BreathingMonitor(cfg)
     status_critical = monitor_critical.process_sample(
         timestamp=20.0,
         time_since_last_breath_sec=25.0,
-        heart_rate=55.0,  # Critical bradycardia
+        heart_rate=55.0,  # Critical bradycardia — ignored by camera-only detection
         spo2=98.0,
         vibrator_is_on=True,
     )
     assert status_critical["respiration_signal_reliable"] is False
-    assert status_critical["detection_class"] == "critical_event"
-    assert status_critical["confirmed_apnea"] is True
-    assert any("Critical bradycardia" in r for r in status_critical["reasons"])
+    assert status_critical["key_values"]["max_pause_sec"] == 0.0
+    assert status_critical["detection_class"] == "no_apnea"
+    assert status_critical["confirmed_apnea"] is False
